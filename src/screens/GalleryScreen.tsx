@@ -29,7 +29,7 @@ import { CanvasArtwork } from '../components/CanvasArtwork';
 import { IconButton } from '../components/IconButton';
 import { RenameModal } from '../components/RenameModal';
 import { colors, fontSize, radius, spacing } from '../theme';
-import type { Drawing, RootStackParamList } from '../types';
+import type { Drawing, GallerySortOrder, RootStackParamList } from '../types';
 import { formatDateTime } from '../utils/format';
 import { selectionFeedback, successFeedback, warningFeedback } from '../utils/haptics';
 import { createId } from '../utils/id';
@@ -45,6 +45,12 @@ type Props = NativeStackScreenProps<RootStackParamList, 'Gallery'>;
 type FilterTab = 'all' | 'favorites';
 
 const COLUMNS = 2;
+const SORT_CYCLE: GallerySortOrder[] = ['newest', 'oldest', 'name'];
+const SORT_LABELS: Record<GallerySortOrder, string> = {
+  newest: 'Newest',
+  oldest: 'Oldest',
+  name: 'A–Z',
+};
 
 export function GalleryScreen({ navigation }: Props) {
   const insets = useSafeAreaInsets();
@@ -54,6 +60,7 @@ export function GalleryScreen({ navigation }: Props) {
   const [loading, setLoading] = useState(true);
   const [searchQuery, setSearchQuery] = useState('');
   const [filterTab, setFilterTab] = useState<FilterTab>('all');
+  const [sortOrder, setSortOrder] = useState<GallerySortOrder>('newest');
   const [renameTarget, setRenameTarget] = useState<Drawing | null>(null);
 
   const itemWidth = (screenWidth - spacing.lg * 2 - spacing.md * (COLUMNS - 1)) / COLUMNS;
@@ -79,7 +86,7 @@ export function GalleryScreen({ navigation }: Props) {
 
   const filteredDrawings = useMemo(() => {
     const query = searchQuery.trim().toLowerCase();
-    return drawings.filter((item) => {
+    const list = drawings.filter((item) => {
       if (filterTab === 'favorites' && !item.favorite) {
         return false;
       }
@@ -88,7 +95,15 @@ export function GalleryScreen({ navigation }: Props) {
       }
       return true;
     });
-  }, [drawings, filterTab, searchQuery]);
+
+    if (sortOrder === 'oldest') {
+      return [...list].sort((a, b) => a.updatedAt - b.updatedAt);
+    }
+    if (sortOrder === 'name') {
+      return [...list].sort((a, b) => a.name.localeCompare(b.name));
+    }
+    return list;
+  }, [drawings, filterTab, searchQuery, sortOrder]);
 
   // ---- Navigation & actions ---------------------------------------------
   const handleOpen = useCallback(
@@ -341,6 +356,18 @@ export function GalleryScreen({ navigation }: Props) {
                 Favourites ({favoritesCount})
               </Text>
             </Pressable>
+
+            <Pressable
+              onPress={() => {
+                selectionFeedback();
+                setSortOrder((prev) => SORT_CYCLE[(SORT_CYCLE.indexOf(prev) + 1) % SORT_CYCLE.length]);
+              }}
+              style={[styles.tabPill, styles.sortPill]}
+              accessibilityLabel={`Sort drawings: ${SORT_LABELS[sortOrder]}`}
+            >
+              <Feather name="sliders" size={13} color={colors.textSecondary} />
+              <Text style={styles.tabText}>{SORT_LABELS[sortOrder]}</Text>
+            </Pressable>
           </View>
         </View>
       ) : null}
@@ -513,6 +540,9 @@ const styles = StyleSheet.create({
   tabPillActive: {
     backgroundColor: colors.accentSoft,
     borderColor: colors.accent,
+  },
+  sortPill: {
+    marginLeft: 'auto',
   },
   tabText: {
     color: colors.textSecondary,

@@ -8,7 +8,7 @@
  */
 import { Point, Stroke, SymmetryMode } from '../types';
 
-export type ShapeTool = 'line' | 'rect' | 'circle';
+export type ShapeTool = 'line' | 'arrow' | 'rect' | 'circle' | 'triangle';
 
 const CIRCLE_SAMPLE_STEPS = 24;
 
@@ -125,6 +125,33 @@ export function buildShapeGeometry(
     };
   }
 
+  if (shape === 'arrow') {
+    const len = distance(start, end);
+    if (len < 1) {
+      return {
+        path: `M ${start.x} ${start.y} L ${end.x} ${end.y}`,
+        points: [start, end],
+      };
+    }
+    const angle = Math.atan2(end.y - start.y, end.x - start.x);
+    const headLen = Math.min(28, Math.max(10, len * 0.28));
+    const spread = Math.PI / 6.2;
+    const wing1: Point = {
+      x: end.x - headLen * Math.cos(angle - spread),
+      y: end.y - headLen * Math.sin(angle - spread),
+    };
+    const wing2: Point = {
+      x: end.x - headLen * Math.cos(angle + spread),
+      y: end.y - headLen * Math.sin(angle + spread),
+    };
+    return {
+      path:
+        `M ${start.x} ${start.y} L ${end.x} ${end.y} ` +
+        `M ${wing1.x} ${wing1.y} L ${end.x} ${end.y} L ${wing2.x} ${wing2.y}`,
+      points: [start, end, wing1, end, wing2],
+    };
+  }
+
   const minX = Math.min(start.x, end.x);
   const maxX = Math.max(start.x, end.x);
   const minY = Math.min(start.y, end.y);
@@ -138,6 +165,16 @@ export function buildShapeGeometry(
     return {
       path: `M ${minX} ${minY} L ${maxX} ${minY} L ${maxX} ${maxY} L ${minX} ${maxY} Z`,
       points: [tl, tr, br, bl, tl],
+    };
+  }
+
+  if (shape === 'triangle') {
+    const top: Point = { x: (minX + maxX) / 2, y: minY };
+    const br: Point = { x: maxX, y: maxY };
+    const bl: Point = { x: minX, y: maxY };
+    return {
+      path: `M ${top.x} ${top.y} L ${br.x} ${br.y} L ${bl.x} ${bl.y} Z`,
+      points: [top, br, bl, top],
     };
   }
 
@@ -171,6 +208,19 @@ export function buildShapeGeometry(
   }
 
   return { path, points };
+}
+
+/**
+ * Returns an SVG `strokeDasharray` string scaled proportionally to stroke width,
+ * or `undefined` when the stroke is solid.
+ */
+export function getStrokeDashArray(width: number, dashed?: boolean): string | undefined {
+  if (!dashed) {
+    return undefined;
+  }
+  const dash = Math.max(4, Math.round(width * 1.5));
+  const gap = Math.max(6, Math.round(width * 1.9));
+  return `${dash} ${gap}`;
 }
 
 /**

@@ -17,6 +17,7 @@
 import React from 'react';
 import Svg, { Path } from 'react-native-svg';
 import { Stroke } from '../types';
+import { getStrokeDashArray } from '../utils/paths';
 
 interface CanvasArtworkProps {
   /** Strokes to paint, oldest first (later strokes are drawn on top). */
@@ -62,20 +63,23 @@ function CanvasArtworkComponent({
       // The SVG is purely decorative; it must never swallow the pan gesture.
       pointerEvents="none"
     >
-      {strokes.map((stroke) => (
-        <Path
-          key={stroke.id}
-          d={stroke.path}
-          stroke={stroke.color}
-          strokeWidth={stroke.width}
-          strokeOpacity={stroke.opacity ?? 1}
-          // Round caps/joins are what make the smoothed Bézier curve look like
-          // a real ink stroke instead of a chain of hard-edged segments.
-          strokeLinecap="round"
-          strokeLinejoin="round"
-          fill="none"
-        />
-      ))}
+      {strokes.map((stroke) => {
+        const opacity = stroke.opacity ?? 1;
+        return (
+          <Path
+            key={stroke.id}
+            d={stroke.path}
+            stroke={stroke.color}
+            strokeWidth={stroke.width}
+            strokeOpacity={opacity}
+            strokeDasharray={getStrokeDashArray(stroke.width, stroke.dashed)}
+            strokeLinecap="round"
+            strokeLinejoin="round"
+            fill={stroke.filled ? stroke.color : 'none'}
+            fillOpacity={stroke.filled ? opacity : 0}
+          />
+        );
+      })}
     </Svg>
   );
 }

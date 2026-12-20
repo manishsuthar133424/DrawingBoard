@@ -28,8 +28,9 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import ViewShot from 'react-native-view-shot';
 import type { ViewShotRef } from 'react-native-view-shot';
 import { BackgroundPickerModal } from '../components/BackgroundPickerModal';
-import { Canvas } from '../components/Canvas';
+import { Canvas, isFillableTool } from '../components/Canvas';
 import { ColorPicker } from '../components/ColorPicker';
+import { ColorPickerModal } from '../components/ColorPickerModal';
 import { IconButton } from '../components/IconButton';
 import { PreviewModal } from '../components/PreviewModal';
 import { RenameModal } from '../components/RenameModal';
@@ -106,9 +107,12 @@ export function DrawingScreen({ navigation, route }: Props) {
   // ---- Tool + studio settings -------------------------------------------
   const [tool, setTool] = useState<ToolType>('pen');
   const [penColor, setPenColor] = useState<string>(colors.palette[0]);
+  const [recentColors, setRecentColors] = useState<string[]>([]);
   const [penSizeIndex, setPenSizeIndex] = useState(DEFAULT_PEN_SIZE_INDEX);
   const [eraserSizeIndex, setEraserSizeIndex] = useState(DEFAULT_ERASER_SIZE_INDEX);
   const [penOpacity, setPenOpacity] = useState<number>(1);
+  const [fillShape, setFillShape] = useState(false);
+  const [dashed, setDashed] = useState(false);
   const [canvasBackground, setCanvasBackground] = useState<string>(colors.canvasLight);
   const [symmetry, setSymmetry] = useState<SymmetryMode>('off');
   const [gridMode, setGridMode] = useState<GridMode>('none');
@@ -117,6 +121,7 @@ export function DrawingScreen({ navigation, route }: Props) {
   const [canvasSize, setCanvasSize] = useState({ width: 0, height: 0 });
   const [previewVisible, setPreviewVisible] = useState(false);
   const [paperModalVisible, setPaperModalVisible] = useState(false);
+  const [colorModalVisible, setColorModalVisible] = useState(false);
   const [renameModalVisible, setRenameModalVisible] = useState(false);
   const [drawingName, setDrawingName] = useState<string>('Untitled Sketch');
   const [favorite, setFavorite] = useState(false);
@@ -200,11 +205,30 @@ export function DrawingScreen({ navigation, route }: Props) {
 
   const handleSelectColor = useCallback((color: string) => {
     setPenColor(color);
+    const inDefaultPalette = colors.palette.some(
+      (c) => c.toLowerCase() === color.toLowerCase(),
+    );
+    if (!inDefaultPalette) {
+      setRecentColors((prev) => [
+        color,
+        ...prev.filter((c) => c.toLowerCase() !== color.toLowerCase()),
+      ].slice(0, 6));
+    }
     selectionFeedback();
   }, []);
 
   const handleSelectOpacity = useCallback((opacity: number) => {
     setPenOpacity(opacity);
+    selectionFeedback();
+  }, []);
+
+  const handleToggleFill = useCallback(() => {
+    setFillShape((prev) => !prev);
+    selectionFeedback();
+  }, []);
+
+  const handleToggleDashed = useCallback(() => {
+    setDashed((prev) => !prev);
     selectionFeedback();
   }, []);
 
@@ -248,17 +272,14 @@ export function DrawingScreen({ navigation, route }: Props) {
     ]);
   }, [clear]);
 
-  // ---- Capturing the canvas cleanly (hiding guides for PNG export) ------
+  // ---- Capturing the canvas cleanly (hiding guides & zoom for export) ---
   const captureCanvas = useCallback(async (): Promise<string | null> => {
     try {
       if (!canvasRef.current) {
         return null;
       }
-      const needsGuideHide = gridMode !== 'none' || symmetry !== 'off';
-      if (needsGuideHide) {
-        setExporting(true);
-        await waitNextFrames();
-      }
+      setExporting(true);
+      await waitNextFrames();
       const uri = await canvasRef.current.capture();
       return toFileUri(uri);
     } catch (error) {
@@ -267,7 +288,7 @@ export function DrawingScreen({ navigation, route }: Props) {
     } finally {
       setExporting(false);
     }
-  }, [gridMode, symmetry]);
+  }, []);
 
   // ---- Saving locally ---------------------------------------------------
   const persistDrawing = useCallback(
@@ -519,6 +540,8 @@ export function DrawingScreen({ navigation, route }: Props) {
           penColor={penColor}
           penWidth={penWidth}
           strokeOpacity={strokeOpacity}
+          fillShape={fillShape}
+          dashed={dashed}
           eraserWidth={eraserWidth}
           background={canvasBackground}
           isDarkBackground={isDarkCanvas}
@@ -549,6 +572,11 @@ export function DrawingScreen({ navigation, route }: Props) {
           previewColor={penColor}
           opacity={strokeOpacity}
           onSelectOpacity={tool === 'highlighter' ? undefined : handleSelectOpacity}
+          dashed={dashed}
+          onToggleDashed={handleToggleDashed}
+          showFillToggle={isFillableTool(tool)}
+          fillShape={fillShape}
+          onToggleFill={handleToggleFill}
           isEraser={tool === 'eraser'}
         />
 
@@ -556,7 +584,16 @@ export function DrawingScreen({ navigation, route }: Props) {
           style={tool === 'eraser' ? styles.disabled : undefined}
           pointerEvents={tool === 'eraser' ? 'none' : 'auto'}
         >
-          <ColorPicker palette={palette} selected={penColor} onSelect={handleSelectColor} />
+          <ColorPicker
+            palette={palette}
+            recentColors={recentColors}
+            selected={penColor}
+            onSelect={handleSelectColor}
+            onOpenStudio={() => {
+              selectionFeedback();
+              setColorModalVisible(true);
+            }}
+          />
         </View>
 
         <View style={styles.bottomBar}>
@@ -608,6 +645,14 @@ export function DrawingScreen({ navigation, route }: Props) {
         selectedColor={canvasBackground}
         onSelect={handleSelectBackground}
         onClose={() => setPaperModalVisible(false)}
+      />
+
+      <ColorPickerModal
+        visible={colorModalVisible}
+        initialColor={penColor}
+        recentColors={recentColors}
+        onSelect={handleSelectColor}
+        onClose={() => setColorModalVisible(false)}
       />
 
       <RenameModal

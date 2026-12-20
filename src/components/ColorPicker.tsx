@@ -1,42 +1,65 @@
 /**
- * ColorPicker — the "Color:" row.
- *
- * A horizontally scrollable list of colour circles. The active colour is
- * wrapped in an accent ring so it is obvious which one is selected.
+ * ColorPicker — scrollable colour swatches with a Custom Color Studio button.
  */
-import React from 'react';
+import { Feather } from '@expo/vector-icons';
+import React, { useMemo } from 'react';
 import { Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { colors, fontSize, radius, spacing } from '../theme';
 
 interface ColorPickerProps {
-  /** Colours to show. */
   palette: readonly string[];
-  /** Currently selected colour (hex). */
+  recentColors?: string[];
   selected: string;
-  /** Called with the tapped colour. */
   onSelect: (color: string) => void;
-  /** Optional label, defaults to "Color:". */
+  onOpenStudio?: () => void;
   label?: string;
 }
 
 export function ColorPicker({
   palette,
+  recentColors = [],
   selected,
   onSelect,
+  onOpenStudio,
   label = 'Color:',
 }: ColorPickerProps) {
+  // Merge recent custom colours ahead of the palette without duplicates.
+  const allSwatches = useMemo(() => {
+    const seen = new Set<string>();
+    const combined: string[] = [];
+    for (const c of [...recentColors, ...palette]) {
+      const key = c.toLowerCase();
+      if (!seen.has(key)) {
+        seen.add(key);
+        combined.push(c);
+      }
+    }
+    return combined;
+  }, [recentColors, palette]);
+
   return (
     <View style={styles.row}>
       <Text style={styles.label}>{label}</Text>
+
+      {onOpenStudio ? (
+        <Pressable
+          onPress={onOpenStudio}
+          hitSlop={6}
+          style={styles.studioBtn}
+          accessibilityRole="button"
+          accessibilityLabel="Open custom colour studio"
+        >
+          <Feather name="sliders" size={14} color={colors.accentLight} />
+        </Pressable>
+      ) : null}
 
       <ScrollView
         horizontal
         showsHorizontalScrollIndicator={false}
         contentContainerStyle={styles.scrollContent}
-        // Keeps the tap gesture from being stolen by the parent screen.
         keyboardShouldPersistTaps="handled"
       >
-        {palette.map((color) => {
+        {allSwatches.map((color) => {
           const isSelected = color.toLowerCase() === selected.toLowerCase();
 
           return (
@@ -53,8 +76,6 @@ export function ColorPicker({
                 style={[
                   styles.swatch,
                   { backgroundColor: color },
-                  // White (and other very light colours) need a hairline border
-                  // so they do not disappear against the dark background.
                   isSelected ? styles.swatchActive : styles.swatchIdle,
                 ]}
               />
@@ -76,14 +97,24 @@ const styles = StyleSheet.create({
   label: {
     color: colors.textSecondary,
     fontSize: fontSize.sm,
-    marginRight: spacing.sm,
+    marginRight: spacing.xs + 2,
     fontWeight: '600',
+  },
+  studioBtn: {
+    width: 30,
+    height: 30,
+    borderRadius: radius.pill,
+    backgroundColor: colors.accentSoft,
+    borderWidth: 1,
+    borderColor: colors.accent,
+    alignItems: 'center',
+    justifyContent: 'center',
+    marginRight: spacing.xs + 2,
   },
   scrollContent: {
     alignItems: 'center',
     paddingRight: spacing.md,
   },
-  // The outer ring (becomes the accent ring when selected).
   ring: {
     width: 32,
     height: 32,

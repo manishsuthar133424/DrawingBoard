@@ -1,24 +1,22 @@
 /**
- * SizePicker — the brush thickness & opacity row with a live brush preview dot.
+ * SizePicker — the brush thickness, dash style, shape fill, and opacity row.
  */
 import React from 'react';
 import { Pressable, StyleSheet, Text, View } from 'react-native';
-import { colors, fontSize, OPACITY_PRESETS, radius, spacing } from '../theme';
+import { colors, OPACITY_PRESETS, radius, spacing } from '../theme';
 
 interface SizePickerProps {
-  /** Available brush sizes in px. */
   sizes: readonly number[];
-  /** Index of the currently selected size. */
   selectedIndex: number;
-  /** Called with the index of the tapped size. */
   onSelect: (index: number) => void;
-  /** Active colour for the live brush preview dot. */
   previewColor?: string;
-  /** Active opacity (0..1) for the live preview dot. */
   opacity?: number;
-  /** Optional handler to change brush opacity. */
   onSelectOpacity?: (opacity: number) => void;
-  /** Hides opacity controls when Eraser is active. */
+  dashed?: boolean;
+  onToggleDashed?: () => void;
+  showFillToggle?: boolean;
+  fillShape?: boolean;
+  onToggleFill?: () => void;
   isEraser?: boolean;
 }
 
@@ -29,6 +27,11 @@ export function SizePicker({
   previewColor = colors.accent,
   opacity = 1,
   onSelectOpacity,
+  dashed = false,
+  onToggleDashed,
+  showFillToggle = false,
+  fillShape = false,
+  onToggleFill,
   isEraser = false,
 }: SizePickerProps) {
   const maxSize = Math.max(...sizes);
@@ -84,24 +87,48 @@ export function SizePicker({
         })}
       </View>
 
-      {!isEraser && onSelectOpacity ? (
-        <View style={styles.opacityGroup}>
-          {OPACITY_PRESETS.map((preset) => {
-            const isSelected = Math.abs(opacity - preset) < 0.05;
-            return (
-              <Pressable
-                key={preset}
-                onPress={() => onSelectOpacity(preset)}
-                style={[styles.opacityChip, isSelected && styles.opacityChipActive]}
-                accessibilityRole="button"
-                accessibilityLabel={`Opacity ${Math.round(preset * 100)} percent`}
-              >
-                <Text style={[styles.opacityText, isSelected && styles.opacityTextActive]}>
-                  {Math.round(preset * 100)}%
-                </Text>
-              </Pressable>
-            );
-          })}
+      {!isEraser ? (
+        <View style={styles.chipsGroup}>
+          {showFillToggle && onToggleFill ? (
+            <Pressable
+              onPress={onToggleFill}
+              style={[styles.chip, fillShape && styles.chipActive]}
+              accessibilityRole="button"
+              accessibilityLabel={fillShape ? 'Filled shape enabled' : 'Outline shape'}
+            >
+              <Text style={[styles.chipText, fillShape && styles.chipTextActive]}>Fill</Text>
+            </Pressable>
+          ) : null}
+
+          {onToggleDashed ? (
+            <Pressable
+              onPress={onToggleDashed}
+              style={[styles.chip, dashed && styles.chipActive]}
+              accessibilityRole="button"
+              accessibilityLabel={dashed ? 'Dashed stroke' : 'Solid stroke'}
+            >
+              <Text style={[styles.chipText, dashed && styles.chipTextActive]}>Dash</Text>
+            </Pressable>
+          ) : null}
+
+          {onSelectOpacity
+            ? OPACITY_PRESETS.map((preset) => {
+                const isSelected = Math.abs(opacity - preset) < 0.05;
+                return (
+                  <Pressable
+                    key={preset}
+                    onPress={() => onSelectOpacity(preset)}
+                    style={[styles.chip, isSelected && styles.chipActive]}
+                    accessibilityRole="button"
+                    accessibilityLabel={`Opacity ${Math.round(preset * 100)} percent`}
+                  >
+                    <Text style={[styles.chipText, isSelected && styles.chipTextActive]}>
+                      {Math.round(preset * 100)}%
+                    </Text>
+                  </Pressable>
+                );
+              })
+            : null}
         </View>
       ) : null}
     </View>
@@ -125,7 +152,7 @@ const styles = StyleSheet.create({
     borderColor: colors.border,
     alignItems: 'center',
     justifyContent: 'center',
-    marginRight: spacing.xs,
+    marginRight: 2,
   },
   previewDot: {
     borderWidth: 1,
@@ -136,13 +163,13 @@ const styles = StyleSheet.create({
     alignItems: 'center',
   },
   item: {
-    marginRight: spacing.xs,
+    marginRight: 2,
     alignItems: 'center',
     justifyContent: 'center',
   },
   ring: {
-    width: 30,
-    height: 30,
+    width: 28,
+    height: 28,
     borderRadius: radius.pill,
     alignItems: 'center',
     justifyContent: 'center',
@@ -153,29 +180,29 @@ const styles = StyleSheet.create({
     borderColor: colors.accent,
     backgroundColor: colors.accentSoft,
   },
-  opacityGroup: {
+  chipsGroup: {
     flexDirection: 'row',
     alignItems: 'center',
     gap: 4,
   },
-  opacityChip: {
-    paddingHorizontal: 7,
+  chip: {
+    paddingHorizontal: 6,
     paddingVertical: 5,
     borderRadius: radius.sm,
     backgroundColor: colors.card,
     borderWidth: 1,
     borderColor: colors.border,
   },
-  opacityChipActive: {
+  chipActive: {
     backgroundColor: colors.accentSoft,
     borderColor: colors.accent,
   },
-  opacityText: {
+  chipText: {
     color: colors.textMuted,
     fontSize: 10,
     fontWeight: '700',
   },
-  opacityTextActive: {
+  chipTextActive: {
     color: colors.accentLight,
   },
 });

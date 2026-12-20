@@ -6,13 +6,24 @@
  */
 
 /** The drawing tools available in the studio toolbar. */
-export type ToolType = 'pen' | 'highlighter' | 'line' | 'rect' | 'circle' | 'eraser';
+export type ToolType =
+  | 'pen'
+  | 'highlighter'
+  | 'line'
+  | 'arrow'
+  | 'rect'
+  | 'circle'
+  | 'triangle'
+  | 'eraser';
 
 /** Symmetry modes for mirrored / mandala drawing. */
 export type SymmetryMode = 'off' | 'horizontal' | 'quad';
 
 /** Optional visual guide grid rendered behind strokes on the canvas. */
 export type GridMode = 'none' | 'dots' | 'grid';
+
+/** Sort order options on the Gallery screen. */
+export type GallerySortOrder = 'newest' | 'oldest' | 'name';
 
 /** A single 2D point on the canvas, in canvas-local coordinates. */
 export interface Point {
@@ -40,6 +51,10 @@ export interface Stroke {
   width: number;
   /** Stroke opacity from 0..1 (defaults to 1 when omitted). */
   opacity?: number;
+  /** Whether closed shapes (rect, circle, triangle) are filled with colour. */
+  filled?: boolean;
+  /** Whether the stroke path uses a dashed pattern. */
+  dashed?: boolean;
   /** Which tool created this stroke. */
   tool: ToolType;
   /** Raw sampled points that make up the stroke (used for eraser hit-testing). */
