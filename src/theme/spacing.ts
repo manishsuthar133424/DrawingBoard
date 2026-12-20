@@ -38,5 +38,11 @@ export const PEN_SIZES = [2, 4, 8, 14, 22] as const;
 /** The eraser has its own, larger set of radii. */
 export const ERASER_SIZES = [10, 18, 28, 40, 56] as const;
 
+/** Quick brush opacity presets shown in the studio brush bar. */
+export const OPACITY_PRESETS = [1, 0.7, 0.4] as const;
+
+/** Default opacity applied when the highlighter tool is selected. */
+export const HIGHLIGHTER_DEFAULT_OPACITY = 0.38;
+
 /** Minimum finger movement (px) before a new point is appended to a stroke. */
 export const MIN_POINT_DISTANCE = 1.5;

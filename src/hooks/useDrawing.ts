@@ -38,6 +38,7 @@ interface DrawingState {
 
 type DrawingAction =
   | { type: 'ADD_STROKE'; stroke: Stroke }
+  | { type: 'ADD_STROKES'; strokes: Stroke[] }
   | { type: 'ERASER_START' }
   | { type: 'ERASER_REMOVE'; ids: string[] }
   | { type: 'ERASER_END' }
@@ -72,6 +73,12 @@ function reducer(state: DrawingState, action: DrawingAction): DrawingState {
     // ---- Drawing ------------------------------------------------------
     case 'ADD_STROKE':
       return commit(state, [...state.strokes, action.stroke]);
+
+    case 'ADD_STROKES':
+      if (action.strokes.length === 0) {
+        return state;
+      }
+      return commit(state, [...state.strokes, ...action.strokes]);
 
     // ---- Eraser -------------------------------------------------------
     // The eraser works in three steps so that a whole eraser drag becomes a
@@ -158,6 +165,8 @@ export interface UseDrawingResult {
   strokeCount: number;
   /** Commit a finished stroke. */
   addStroke: (stroke: Stroke) => void;
+  /** Commit multiple strokes atomically as a single undo step (used by symmetry mode). */
+  addStrokes: (strokes: Stroke[]) => void;
   /** Remove strokes touched by the eraser (ids collected during a drag). */
   removeStrokes: (ids: string[]) => void;
   /** Notify the hook that an eraser drag started. */
@@ -182,6 +191,10 @@ export function useDrawing(): UseDrawingResult {
     dispatch({ type: 'ADD_STROKE', stroke });
   }, []);
 
+  const addStrokes = useCallback((strokes: Stroke[]) => {
+    dispatch({ type: 'ADD_STROKES', strokes });
+  }, []);
+
   const removeStrokes = useCallback((ids: string[]) => {
     dispatch({ type: 'ERASER_REMOVE', ids });
   }, []);
@@ -201,6 +214,7 @@ export function useDrawing(): UseDrawingResult {
       isEmpty: state.strokes.length === 0,
       strokeCount: state.strokes.length,
       addStroke,
+      addStrokes,
       removeStrokes,
       beginErase,
       endErase,
@@ -214,6 +228,7 @@ export function useDrawing(): UseDrawingResult {
       state.past.length,
       state.future.length,
       addStroke,
+      addStrokes,
       removeStrokes,
       beginErase,
       endErase,

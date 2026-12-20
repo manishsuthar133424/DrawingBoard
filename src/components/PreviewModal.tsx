@@ -1,10 +1,5 @@
 /**
- * PreviewModal — full-screen "clean" view of the drawing.
- *
- * Opened from the toolbar's eye icon. It renders the exact same strokes as the
- * canvas (through <CanvasArtwork />) but with no toolbars, so the artwork fills
- * the screen. Tapping anywhere — or the close button, or the phone's back
- * button — dismisses it.
+ * PreviewModal — full-screen "clean" view of the drawing with stroke stats and Share action.
  */
 import { Feather } from '@expo/vector-icons';
 import React from 'react';
@@ -21,6 +16,7 @@ interface PreviewModalProps {
   canvasHeight: number;
   /** Canvas background colour, so the preview looks exactly like the canvas. */
   background: string;
+  onShare?: () => void;
   onClose: () => void;
 }
 
@@ -30,14 +26,13 @@ export function PreviewModal({
   canvasWidth,
   canvasHeight,
   background,
+  onShare,
   onClose,
 }: PreviewModalProps) {
   const { width: screenWidth, height: screenHeight } = useWindowDimensions();
 
-  // Work out the biggest box that fits the screen while keeping the canvas
-  // aspect ratio, so the drawing is never stretched or cropped.
   const sidePadding = spacing.xl * 2;
-  const verticalPadding = 140;
+  const verticalPadding = 160;
   const maxWidth = Math.max(1, screenWidth - sidePadding);
   const maxHeight = Math.max(1, screenHeight - verticalPadding);
   const ratio = canvasWidth > 0 && canvasHeight > 0 ? canvasWidth / canvasHeight : 3 / 4;
@@ -55,11 +50,15 @@ export function PreviewModal({
       transparent
       animationType="fade"
       statusBarTranslucent
-      // Android hardware back button closes the preview.
       onRequestClose={onClose}
     >
       <Pressable style={styles.backdrop} onPress={onClose} accessibilityLabel="Close preview">
-        <Text style={styles.hint}>Preview</Text>
+        <View style={styles.topMeta}>
+          <Text style={styles.hint}>Preview</Text>
+          <Text style={styles.count}>
+            {strokes.length} {strokes.length === 1 ? 'stroke' : 'strokes'}
+          </Text>
+        </View>
 
         <View
           style={[
@@ -73,13 +72,23 @@ export function PreviewModal({
             height={boxHeight}
             designWidth={canvasWidth}
             designHeight={canvasHeight}
-            // Scale the picture down without distorting it.
             preserveAspectRatio="xMidYMid meet"
           />
         </View>
 
-        {/* The close button is its own Pressable, so it handles the touch and
-            the backdrop press does not also fire. */}
+        {onShare ? (
+          <Pressable
+            style={({ pressed }) => [styles.sharePill, pressed && styles.pressed]}
+            onPress={() => {
+              onClose();
+              onShare();
+            }}
+          >
+            <Feather name="share-2" size={16} color={colors.textPrimary} />
+            <Text style={styles.shareText}>Share PNG</Text>
+          </Pressable>
+        ) : null}
+
         <Pressable style={styles.closeButton} onPress={onClose} hitSlop={10}>
           <Feather name="x" size={22} color={colors.textPrimary} />
         </Pressable>
@@ -95,20 +104,48 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'center',
   },
-  hint: {
+  topMeta: {
     position: 'absolute',
-    top: 64,
+    top: 52,
+    alignItems: 'center',
+    gap: 2,
+  },
+  hint: {
     color: colors.textSecondary,
     fontSize: fontSize.md,
     fontWeight: '600',
     letterSpacing: 2,
     textTransform: 'uppercase',
   },
+  count: {
+    color: colors.textMuted,
+    fontSize: fontSize.xs,
+    fontWeight: '500',
+  },
   card: {
     borderRadius: radius.lg,
     overflow: 'hidden',
     borderWidth: 1,
     borderColor: colors.canvasBorder,
+  },
+  sharePill: {
+    position: 'absolute',
+    bottom: 42,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: spacing.sm,
+    paddingHorizontal: spacing.lg,
+    paddingVertical: spacing.sm + 2,
+    borderRadius: radius.pill,
+    backgroundColor: colors.accent,
+  },
+  shareText: {
+    color: colors.textPrimary,
+    fontSize: fontSize.sm,
+    fontWeight: '700',
+  },
+  pressed: {
+    opacity: 0.8,
   },
   closeButton: {
     position: 'absolute',

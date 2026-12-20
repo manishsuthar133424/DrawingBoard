@@ -6,7 +6,11 @@
  * This is the "secret sauce" that makes freehand lines look natural instead of
  * pixelated — a great thing to explain during the viva.
  */
-import { Point, Stroke } from '../types';
+import { Point, Stroke, SymmetryMode } from '../types';
+
+export type ShapeTool = 'line' | 'rect' | 'circle';
+
+const CIRCLE_SAMPLE_STEPS = 24;
 
 /** Euclidean distance between two points. */
 export function distance(a: Point, b: Point): number {
@@ -103,4 +107,95 @@ export function isStrokeTouchedByEraser(stroke: Stroke, point: Point, radius: nu
     }
   }
   return false;
+}
+
+/**
+ * Builds both the SVG path `d` string and perimeter hit-test points for
+ * geometric shapes (`line`, `rect`, `circle`) defined by drag `start` and `end`.
+ */
+export function buildShapeGeometry(
+  shape: ShapeTool,
+  start: Point,
+  end: Point,
+): { path: string; points: Point[] } {
+  if (shape === 'line') {
+    return {
+      path: `M ${start.x} ${start.y} L ${end.x} ${end.y}`,
+      points: [start, end],
+    };
+  }
+
+  const minX = Math.min(start.x, end.x);
+  const maxX = Math.max(start.x, end.x);
+  const minY = Math.min(start.y, end.y);
+  const maxY = Math.max(start.y, end.y);
+
+  if (shape === 'rect') {
+    const tl: Point = { x: minX, y: minY };
+    const tr: Point = { x: maxX, y: minY };
+    const br: Point = { x: maxX, y: maxY };
+    const bl: Point = { x: minX, y: maxY };
+    return {
+      path: `M ${minX} ${minY} L ${maxX} ${minY} L ${maxX} ${maxY} L ${minX} ${maxY} Z`,
+      points: [tl, tr, br, bl, tl],
+    };
+  }
+
+  // Inscribed ellipse / circle
+  const cx = (minX + maxX) / 2;
+  const cy = (minY + maxY) / 2;
+  const rx = (maxX - minX) / 2;
+  const ry = (maxY - minY) / 2;
+
+  if (rx < 0.5 && ry < 0.5) {
+    return {
+      path: `M ${cx} ${cy} L ${cx + 0.01} ${cy}`,
+      points: [{ x: cx, y: cy }],
+    };
+  }
+
+  const safeRx = Math.max(0.5, rx);
+  const safeRy = Math.max(0.5, ry);
+  const path =
+    `M ${cx - safeRx} ${cy} ` +
+    `A ${safeRx} ${safeRy} 0 1 0 ${cx + safeRx} ${cy} ` +
+    `A ${safeRx} ${safeRy} 0 1 0 ${cx - safeRx} ${cy} Z`;
+
+  const points: Point[] = [];
+  for (let i = 0; i <= CIRCLE_SAMPLE_STEPS; i++) {
+    const angle = (i / CIRCLE_SAMPLE_STEPS) * Math.PI * 2;
+    points.push({
+      x: cx + safeRx * Math.cos(angle),
+      y: cy + safeRy * Math.sin(angle),
+    });
+  }
+
+  return { path, points };
+}
+
+/**
+ * Returns mirrored copies of a point list according to the active symmetry mode.
+ * Does NOT include the original point list.
+ */
+export function mirrorPointList(
+  points: Point[],
+  canvasWidth: number,
+  canvasHeight: number,
+  symmetry: SymmetryMode,
+): Point[][] {
+  if (symmetry === 'off' || points.length === 0 || canvasWidth <= 0) {
+    return [];
+  }
+
+  const flipX = points.map((p) => ({ x: canvasWidth - p.x, y: p.y }));
+  if (symmetry === 'horizontal' || canvasHeight <= 0) {
+    return [flipX];
+  }
+
+  const flipY = points.map((p) => ({ x: p.x, y: canvasHeight - p.y }));
+  const flipBoth = points.map((p) => ({
+    x: canvasWidth - p.x,
+    y: canvasHeight - p.y,
+  }));
+  return [flipX, flipY, flipBoth];
 }

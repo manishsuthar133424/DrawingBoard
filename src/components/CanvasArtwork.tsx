@@ -68,6 +68,7 @@ function CanvasArtworkComponent({
           d={stroke.path}
           stroke={stroke.color}
           strokeWidth={stroke.width}
+          strokeOpacity={stroke.opacity ?? 1}
           // Round caps/joins are what make the smoothed Bézier curve look like
           // a real ink stroke instead of a chain of hard-edged segments.
           strokeLinecap="round"

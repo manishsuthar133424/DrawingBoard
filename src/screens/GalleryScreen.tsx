@@ -1,20 +1,17 @@
 /**
- * GalleryScreen — "My Drawings".
+ * GalleryScreen — "My Drawings" home screen.
  *
- * Shows every drawing the user has saved (heart icon / Save button) as a
- * 2-column grid.
- *
- *   tap        -> open the drawing on the canvas and keep editing it
- *   long-press -> Add/remove favourite, or delete the drawing
- *
- * The grid tiles are painted with the SAME <CanvasArtwork /> component the
- * canvas uses, so a saved drawing is always shown from its vector data — it
- * stays crisp at any size and never depends on a cached image file.
+ * Features:
+ *  - Live search by drawing name
+ *  - Filter tabs: All / Favourites
+ *  - One-tap Favourite heart toggle right on each card
+ *  - Quick menu (Rename, Duplicate, Favourite, Delete) via card menu button or long-press
+ *  - Crisp vector thumbnails rendered with <CanvasArtwork />
  */
 import { Feather } from '@expo/vector-icons';
 import { useFocusEffect } from '@react-navigation/native';
 import { NativeStackScreenProps } from '@react-navigation/native-stack';
-import React, { useCallback, useState } from 'react';
+import React, { useCallback, useMemo, useState } from 'react';
 import {
   ActivityIndicator,
   Alert,
@@ -23,21 +20,30 @@ import {
   Pressable,
   StyleSheet,
   Text,
+  TextInput,
   useWindowDimensions,
   View,
 } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { CanvasArtwork } from '../components/CanvasArtwork';
 import { IconButton } from '../components/IconButton';
+import { RenameModal } from '../components/RenameModal';
 import { colors, fontSize, radius, spacing } from '../theme';
 import type { Drawing, RootStackParamList } from '../types';
 import { formatDateTime } from '../utils/format';
-import { selectionFeedback, warningFeedback } from '../utils/haptics';
-import { deleteDrawing, loadDrawings, toggleFavorite } from '../utils/storage';
+import { selectionFeedback, successFeedback, warningFeedback } from '../utils/haptics';
+import { createId } from '../utils/id';
+import {
+  deleteDrawing,
+  duplicateDrawing,
+  loadDrawings,
+  renameDrawing,
+  toggleFavorite,
+} from '../utils/storage';
 
 type Props = NativeStackScreenProps<RootStackParamList, 'Gallery'>;
+type FilterTab = 'all' | 'favorites';
 
-/** Number of tiles per row. */
 const COLUMNS = 2;
 
 export function GalleryScreen({ navigation }: Props) {
@@ -46,42 +52,52 @@ export function GalleryScreen({ navigation }: Props) {
 
   const [drawings, setDrawings] = useState<Drawing[]>([]);
   const [loading, setLoading] = useState(true);
+  const [searchQuery, setSearchQuery] = useState('');
+  const [filterTab, setFilterTab] = useState<FilterTab>('all');
+  const [renameTarget, setRenameTarget] = useState<Drawing | null>(null);
 
-  // ---- Tile geometry -----------------------------------------------------
-  // Work out the tile size from the screen width so the grid looks right on
-  // every Android screen instead of using a hard-coded pixel value.
   const itemWidth = (screenWidth - spacing.lg * 2 - spacing.md * (COLUMNS - 1)) / COLUMNS;
-  const thumbHeight = Math.round(itemWidth * 1.15);
+  const thumbHeight = Math.round(itemWidth * 1.12);
 
-  // ---- Load the drawings -------------------------------------------------
   const refresh = useCallback(async () => {
     const list = await loadDrawings();
     setDrawings(list);
     setLoading(false);
   }, []);
 
-  // `useFocusEffect` re-runs whenever the screen becomes visible again, so a
-  // drawing saved on the canvas screen instantly appears in the grid.
   useFocusEffect(
     useCallback(() => {
       refresh();
     }, [refresh]),
   );
 
-  // ---- Actions -----------------------------------------------------------
+  // ---- Filtered list ----------------------------------------------------
+  const favoritesCount = useMemo(
+    () => drawings.filter((d) => d.favorite).length,
+    [drawings],
+  );
+
+  const filteredDrawings = useMemo(() => {
+    const query = searchQuery.trim().toLowerCase();
+    return drawings.filter((item) => {
+      if (filterTab === 'favorites' && !item.favorite) {
+        return false;
+      }
+      if (query && !item.name.toLowerCase().includes(query)) {
+        return false;
+      }
+      return true;
+    });
+  }, [drawings, filterTab, searchQuery]);
+
+  // ---- Navigation & actions ---------------------------------------------
   const handleOpen = useCallback(
     (id: string) => {
-      // Passing the id makes the Drawing screen load and continue editing it.
       navigation.navigate('Drawing', { drawingId: id });
     },
     [navigation],
   );
 
-  /**
-   * Start a brand-new drawing. Pushing "Drawing" WITHOUT a `drawingId` gives a
-   * completely blank canvas (and a brand-new screen instance, so the previous
-   * drawing's undo history and tool state are thrown away).
-   */
   const handleNew = useCallback(() => {
     selectionFeedback();
     navigation.navigate('Drawing');
@@ -91,6 +107,11 @@ export function GalleryScreen({ navigation }: Props) {
     selectionFeedback();
     navigation.navigate('About');
   }, [navigation]);
+
+  const handleQuickToggleFavorite = useCallback(async (id: string) => {
+    selectionFeedback();
+    setDrawings(await toggleFavorite(id));
+  }, []);
 
   const confirmDelete = useCallback((drawing: Drawing) => {
     Alert.alert('Delete drawing?', `"${drawing.name}" will be removed permanently.`, [
@@ -106,11 +127,22 @@ export function GalleryScreen({ navigation }: Props) {
     ]);
   }, []);
 
-  const handleLongPress = useCallback(
+  const handleOpenActions = useCallback(
     (drawing: Drawing) => {
       selectionFeedback();
       Alert.alert(drawing.name, formatDateTime(drawing.updatedAt), [
         { text: 'Cancel', style: 'cancel' },
+        {
+          text: 'Rename',
+          onPress: () => setRenameTarget(drawing),
+        },
+        {
+          text: 'Duplicate',
+          onPress: async () => {
+            setDrawings(await duplicateDrawing(drawing.id, createId()));
+            successFeedback();
+          },
+        },
         {
           text: drawing.favorite ? 'Remove favourite' : 'Add to favourites',
           onPress: async () => {
@@ -127,14 +159,26 @@ export function GalleryScreen({ navigation }: Props) {
     [confirmDelete],
   );
 
-  // ---- Rendering ---------------------------------------------------------
+  const handleSaveRename = useCallback(
+    async (nextName: string) => {
+      if (!renameTarget) {
+        return;
+      }
+      const targetId = renameTarget.id;
+      setRenameTarget(null);
+      setDrawings(await renameDrawing(targetId, nextName));
+      successFeedback();
+    },
+    [renameTarget],
+  );
+
+  // ---- Card renderer ----------------------------------------------------
   const renderItem = useCallback(
     ({ item }: { item: Drawing }) => (
       <Pressable
         style={[styles.card, { width: itemWidth }]}
         onPress={() => handleOpen(item.id)}
-        onLongPress={() => handleLongPress(item)}
-        // Slightly longer than default so a quick tap never triggers a delete.
+        onLongPress={() => handleOpenActions(item)}
         delayLongPress={350}
         accessibilityRole="button"
         accessibilityLabel={`Open ${item.name}`}
@@ -151,32 +195,78 @@ export function GalleryScreen({ navigation }: Props) {
             height={thumbHeight}
             designWidth={item.canvasWidth}
             designHeight={item.canvasHeight}
-            // "meet" scales the drawing down without distorting it.
             preserveAspectRatio="xMidYMid meet"
           />
-          {item.favorite ? (
-            <View style={styles.favoriteBadge}>
-              <Feather name="heart" size={12} color={colors.textPrimary} />
-            </View>
-          ) : null}
+
+          <Pressable
+            style={[styles.favoriteBadge, item.favorite && styles.favoriteBadgeActive]}
+            onPress={() => handleQuickToggleFavorite(item.id)}
+            hitSlop={8}
+            accessibilityRole="button"
+            accessibilityLabel={item.favorite ? 'Remove from favourites' : 'Add to favourites'}
+          >
+            <Feather
+              name="heart"
+              size={13}
+              color={item.favorite ? colors.textPrimary : colors.textSecondary}
+            />
+          </Pressable>
+
+          <View style={styles.strokeCountPill}>
+            <Text style={styles.strokeCountText}>{item.strokes.length}</Text>
+          </View>
         </View>
 
-        <Text style={styles.name} numberOfLines={1}>
-          {item.name}
-        </Text>
-        <Text style={styles.date} numberOfLines={1}>
-          {formatDateTime(item.updatedAt)}
-        </Text>
+        <View style={styles.cardFooter}>
+          <View style={styles.cardMeta}>
+            <Text style={styles.name} numberOfLines={1}>
+              {item.name}
+            </Text>
+            <Text style={styles.date} numberOfLines={1}>
+              {formatDateTime(item.updatedAt)}
+            </Text>
+          </View>
+          <Pressable
+            onPress={() => handleOpenActions(item)}
+            hitSlop={8}
+            style={styles.moreBtn}
+            accessibilityRole="button"
+            accessibilityLabel={`Options for ${item.name}`}
+          >
+            <Feather name="more-vertical" size={16} color={colors.textMuted} />
+          </Pressable>
+        </View>
       </Pressable>
     ),
-    [itemWidth, thumbHeight, handleOpen, handleLongPress],
+    [itemWidth, thumbHeight, handleOpen, handleOpenActions, handleQuickToggleFavorite],
   );
+
+  const emptyMessage = useMemo(() => {
+    if (drawings.length === 0) {
+      return {
+        title: 'No drawings yet',
+        subtitle: 'Create your first sketch with Pen, Marker, Shapes & Symmetry tools.',
+        showCta: true,
+      };
+    }
+    if (filterTab === 'favorites' && favoritesCount === 0) {
+      return {
+        title: 'No favourites yet',
+        subtitle: 'Tap the heart on any drawing to keep it here for quick access.',
+        showCta: false,
+      };
+    }
+    return {
+      title: 'No matching drawings',
+      subtitle: 'Try a different search term or switch back to All.',
+      showCta: false,
+    };
+  }, [drawings.length, filterTab, favoritesCount]);
 
   return (
     <View style={styles.screen}>
       {/* ---- App bar -------------------------------------------------- */}
       <View style={[styles.appBar, { paddingTop: insets.top + spacing.sm }]}>
-        {/* App logo on the left; width matches the right side so the title stays centred. */}
         <View style={styles.appBarSide}>
           <View style={styles.logoFrame}>
             <Image
@@ -202,38 +292,107 @@ export function GalleryScreen({ navigation }: Props) {
         </View>
       </View>
 
+      {/* ---- Search & Filter bar (shown once user has drawings) ------- */}
+      {drawings.length > 0 ? (
+        <View style={styles.filtersSection}>
+          <View style={styles.searchBox}>
+            <Feather name="search" size={16} color={colors.textMuted} />
+            <TextInput
+              value={searchQuery}
+              onChangeText={setSearchQuery}
+              placeholder="Search drawings..."
+              placeholderTextColor={colors.textMuted}
+              style={styles.searchInput}
+              returnKeyType="search"
+            />
+            {searchQuery.length > 0 ? (
+              <Pressable onPress={() => setSearchQuery('')} hitSlop={8}>
+                <Feather name="x" size={16} color={colors.textMuted} />
+              </Pressable>
+            ) : null}
+          </View>
+
+          <View style={styles.tabRow}>
+            <Pressable
+              onPress={() => {
+                selectionFeedback();
+                setFilterTab('all');
+              }}
+              style={[styles.tabPill, filterTab === 'all' && styles.tabPillActive]}
+            >
+              <Text style={[styles.tabText, filterTab === 'all' && styles.tabTextActive]}>
+                All ({drawings.length})
+              </Text>
+            </Pressable>
+
+            <Pressable
+              onPress={() => {
+                selectionFeedback();
+                setFilterTab('favorites');
+              }}
+              style={[styles.tabPill, filterTab === 'favorites' && styles.tabPillActive]}
+            >
+              <Feather
+                name="heart"
+                size={13}
+                color={filterTab === 'favorites' ? colors.accentLight : colors.textSecondary}
+              />
+              <Text style={[styles.tabText, filterTab === 'favorites' && styles.tabTextActive]}>
+                Favourites ({favoritesCount})
+              </Text>
+            </Pressable>
+          </View>
+        </View>
+      ) : null}
+
+      {/* ---- Drawings grid -------------------------------------------- */}
       {loading ? (
         <View style={styles.center}>
           <ActivityIndicator color={colors.accent} size="large" />
         </View>
       ) : (
         <FlatList
-          data={drawings}
+          data={filteredDrawings}
           keyExtractor={(item) => item.id}
           numColumns={COLUMNS}
           renderItem={renderItem}
           columnWrapperStyle={styles.column}
           contentContainerStyle={[
             styles.listContent,
-            // Extra bottom room so the last row is never hidden behind the FAB.
             { paddingBottom: insets.bottom + spacing.xxl * 3 },
           ]}
           showsVerticalScrollIndicator={false}
+          keyboardShouldPersistTaps="handled"
           ListEmptyComponent={
             <View style={styles.empty}>
-              <Feather name="image" size={44} color={colors.textMuted} />
-              <Text style={styles.emptyTitle}>No drawings yet</Text>
-              <Text style={styles.emptyText}>
-                Tap the + button to start your first drawing.
-              </Text>
+              {emptyMessage.showCta ? (
+                <View style={styles.emptyLogoFrame}>
+                  <Image
+                    source={require('../../assets/logo.png')}
+                    style={styles.logoImage}
+                    resizeMode="cover"
+                  />
+                </View>
+              ) : (
+                <Feather name="search" size={40} color={colors.textMuted} />
+              )}
+              <Text style={styles.emptyTitle}>{emptyMessage.title}</Text>
+              <Text style={styles.emptyText}>{emptyMessage.subtitle}</Text>
+              {emptyMessage.showCta ? (
+                <Pressable
+                  onPress={handleNew}
+                  style={({ pressed }) => [styles.emptyCta, pressed && styles.fabPressed]}
+                >
+                  <Feather name="plus" size={18} color={colors.textPrimary} />
+                  <Text style={styles.emptyCtaText}>New Drawing</Text>
+                </Pressable>
+              ) : null}
             </View>
           }
         />
       )}
 
-      {/* ---- New drawing -------------------------------------------------- */}
-      {/* A floating action button so "start something new" is always one tap
-          away, whether the list is empty or has hundreds of drawings. */}
+      {/* ---- Floating Action Button ----------------------------------- */}
       <Pressable
         onPress={handleNew}
         accessibilityRole="button"
@@ -246,6 +405,14 @@ export function GalleryScreen({ navigation }: Props) {
       >
         <Feather name="plus" size={26} color={colors.textPrimary} />
       </Pressable>
+
+      {/* ---- Rename Modal --------------------------------------------- */}
+      <RenameModal
+        visible={renameTarget !== null}
+        initialName={renameTarget?.name ?? ''}
+        onCancel={() => setRenameTarget(null)}
+        onSave={handleSaveRename}
+      />
     </View>
   );
 }
@@ -281,7 +448,6 @@ const styles = StyleSheet.create({
   logoImage: {
     width: '100%',
     height: '100%',
-    // Crop the thin outer black border of logo.png so the squircle fills the badge cleanly.
     transform: [{ scale: 1.07 }],
   },
   title: {
@@ -306,6 +472,56 @@ const styles = StyleSheet.create({
     fontSize: fontSize.sm,
     fontWeight: '700',
   },
+  filtersSection: {
+    paddingHorizontal: spacing.lg,
+    paddingBottom: spacing.sm,
+    gap: spacing.sm,
+  },
+  searchBox: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    backgroundColor: colors.surface,
+    borderRadius: radius.md,
+    borderWidth: 1,
+    borderColor: colors.border,
+    paddingHorizontal: spacing.md,
+    height: 42,
+    gap: spacing.sm,
+  },
+  searchInput: {
+    flex: 1,
+    color: colors.textPrimary,
+    fontSize: fontSize.sm,
+    paddingVertical: 0,
+  },
+  tabRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: spacing.sm,
+  },
+  tabPill: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+    paddingHorizontal: spacing.md,
+    paddingVertical: 7,
+    borderRadius: radius.pill,
+    backgroundColor: colors.surface,
+    borderWidth: 1,
+    borderColor: colors.border,
+  },
+  tabPillActive: {
+    backgroundColor: colors.accentSoft,
+    borderColor: colors.accent,
+  },
+  tabText: {
+    color: colors.textSecondary,
+    fontSize: fontSize.xs,
+    fontWeight: '600',
+  },
+  tabTextActive: {
+    color: colors.accentLight,
+  },
   center: {
     flex: 1,
     alignItems: 'center',
@@ -321,7 +537,6 @@ const styles = StyleSheet.create({
     gap: spacing.md,
   },
   card: {
-    // Keeps the tap target a comfortable size even for a small drawing.
     minHeight: 80,
   },
   thumb: {
@@ -329,24 +544,49 @@ const styles = StyleSheet.create({
     borderRadius: radius.lg,
     borderWidth: 1,
     borderColor: colors.canvasBorder,
-    // Rounded corners must clip the artwork.
     overflow: 'hidden',
   },
   favoriteBadge: {
     position: 'absolute',
     top: spacing.sm,
     right: spacing.sm,
-    width: 26,
-    height: 26,
+    width: 28,
+    height: 28,
     borderRadius: radius.pill,
     alignItems: 'center',
     justifyContent: 'center',
     backgroundColor: 'rgba(15, 23, 42, 0.55)',
     borderWidth: 1,
-    borderColor: 'rgba(248, 250, 252, 0.25)',
+    borderColor: 'rgba(248, 250, 252, 0.22)',
+  },
+  favoriteBadgeActive: {
+    backgroundColor: colors.accent,
+    borderColor: colors.accentLight,
+  },
+  strokeCountPill: {
+    position: 'absolute',
+    bottom: spacing.sm,
+    left: spacing.sm,
+    paddingHorizontal: 7,
+    paddingVertical: 2,
+    borderRadius: radius.pill,
+    backgroundColor: 'rgba(15, 23, 42, 0.55)',
+  },
+  strokeCountText: {
+    color: colors.textPrimary,
+    fontSize: 10,
+    fontWeight: '700',
+  },
+  cardFooter: {
+    marginTop: spacing.sm,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: spacing.xs,
+  },
+  cardMeta: {
+    flex: 1,
   },
   name: {
-    marginTop: spacing.sm,
     color: colors.textPrimary,
     fontSize: fontSize.sm,
     fontWeight: '700',
@@ -356,6 +596,9 @@ const styles = StyleSheet.create({
     color: colors.textMuted,
     fontSize: fontSize.xs,
   },
+  moreBtn: {
+    padding: 4,
+  },
   empty: {
     flex: 1,
     alignItems: 'center',
@@ -364,8 +607,17 @@ const styles = StyleSheet.create({
     paddingVertical: spacing.xxl * 2,
     gap: spacing.sm,
   },
+  emptyLogoFrame: {
+    width: 72,
+    height: 72,
+    borderRadius: radius.lg,
+    overflow: 'hidden',
+    borderWidth: 1,
+    borderColor: colors.border,
+    marginBottom: spacing.xs,
+  },
   emptyTitle: {
-    marginTop: spacing.md,
+    marginTop: spacing.sm,
     color: colors.textPrimary,
     fontSize: fontSize.md,
     fontWeight: '700',
@@ -376,6 +628,21 @@ const styles = StyleSheet.create({
     fontSize: fontSize.sm,
     lineHeight: 20,
   },
+  emptyCta: {
+    marginTop: spacing.md,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: spacing.sm,
+    backgroundColor: colors.accent,
+    paddingHorizontal: spacing.lg,
+    paddingVertical: spacing.sm + 4,
+    borderRadius: radius.pill,
+  },
+  emptyCtaText: {
+    color: colors.textPrimary,
+    fontSize: fontSize.sm,
+    fontWeight: '700',
+  },
   fab: {
     position: 'absolute',
     right: spacing.lg,
@@ -385,7 +652,6 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'center',
     backgroundColor: colors.accent,
-    // Soft drop shadow so the button visibly floats above the grid.
     shadowColor: '#000000',
     shadowOpacity: 0.4,
     shadowRadius: 12,

@@ -17,10 +17,13 @@ export const TEAM_MEMBERS: readonly TeamMember[] = [
     id: 'manish',
     name: 'Manish',
     rollNumber: '92400527361',
+    email: 'manish.suthar133424@marwadiuniversity.ac.in',
+    linkedinUrl: 'https://www.linkedin.com/in/manish-suthar-8395b4311/',
   },
   {
     id: 'sandip',
     name: 'Sandip',
     rollNumber: '92400527173',
+    email: 'sandip.limbasiya127250@marwadiuniversity.ac.in',
   },
 ];

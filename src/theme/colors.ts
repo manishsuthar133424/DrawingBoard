@@ -29,8 +29,14 @@ export const colors = {
   /* ---- Canvas --------------------------------------------------------- */
   /** Default white canvas so drawn colours are clearly visible. */
   canvasLight: '#FFFFFF',
+  /** Warm sketch paper option. */
+  canvasWarm: '#FEF9EF',
+  /** Soft mint/blueprint paper option. */
+  canvasMint: '#ECFDF5',
   /** Optional dark canvas. */
   canvasDark: '#0F172A',
+  /** Deep OLED black canvas option. */
+  canvasBlack: '#020617',
   /** 1px ring drawn around the canvas card. */
   canvasBorder: 'rgba(148, 163, 184, 0.18)',
 
@@ -60,6 +66,15 @@ export const colors = {
     '#EC4899', // pink
     '#A16207', // brown
     '#FFFFFF', // white
+  ],
+
+  /* ---- Curated canvas backgrounds ------------------------------------- */
+  canvasPresets: [
+    { id: 'white', label: 'White', color: '#FFFFFF', dark: false },
+    { id: 'warm', label: 'Warm Paper', color: '#FEF9EF', dark: false },
+    { id: 'mint', label: 'Soft Mint', color: '#ECFDF5', dark: false },
+    { id: 'slate', label: 'Slate Dark', color: '#0F172A', dark: true },
+    { id: 'black', label: 'Pitch Black', color: '#020617', dark: true },
   ],
 } as const;
 

@@ -71,3 +71,38 @@ export async function toggleFavorite(id: string): Promise<Drawing[]> {
   await saveDrawings(next);
   return next.sort((a, b) => b.updatedAt - a.updatedAt);
 }
+
+/** Rename a saved drawing. @returns The updated list. */
+export async function renameDrawing(id: string, name: string): Promise<Drawing[]> {
+  const trimmed = name.trim();
+  if (!trimmed) {
+    return loadDrawings();
+  }
+  const drawings = await loadDrawings();
+  const next = drawings.map((d) =>
+    d.id === id ? { ...d, name: trimmed, updatedAt: Date.now() } : d,
+  );
+  await saveDrawings(next);
+  return next.sort((a, b) => b.updatedAt - a.updatedAt);
+}
+
+/** Create a duplicate copy of an existing drawing. @returns The updated list. */
+export async function duplicateDrawing(id: string, newId: string): Promise<Drawing[]> {
+  const drawings = await loadDrawings();
+  const source = drawings.find((d) => d.id === id);
+  if (!source) {
+    return drawings;
+  }
+  const now = Date.now();
+  const copy: Drawing = {
+    ...source,
+    id: newId,
+    name: `${source.name} (Copy)`,
+    createdAt: now,
+    updatedAt: now,
+    favorite: false,
+  };
+  const next = [copy, ...drawings];
+  await saveDrawings(next);
+  return next.sort((a, b) => b.updatedAt - a.updatedAt);
+}

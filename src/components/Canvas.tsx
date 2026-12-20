@@ -1,45 +1,61 @@
 /**
  * Canvas — the interactive drawing surface.
  *
- * RESPONSIBILITIES
- *  1. Turn finger drags into strokes (using react-native-gesture-handler).
- *  2. Show the finished strokes (delegated to <CanvasArtwork />) plus the
- *     stroke that is currently being drawn ("live" stroke).
- *  3. Switch between the pen and the eraser.
- *
- * PERFORMANCE NOTES (worth explaining in the viva)
- *  - Only *this* component re-renders while the finger moves; the parent screen
- *    (toolbars, colour picker, …) is untouched.
- *  - <CanvasArtwork /> is memoised, so the already-finished paths are not
- *    re-created 60 times per second. Only the single "live" path is rebuilt.
- *  - `minDistance(0)` makes the pan gesture activate on touch-down, so a stroke
- *    starts exactly where the finger lands (a plain tap still draws a dot).
+ * Supports:
+ *  - Freehand Pen & translucent Highlighter (smooth quadratic Bézier curves)
+ *  - Geometric Shapes (Line, Rectangle, Circle/Ellipse) with live drag preview
+ *  - Real-time Horizontal (2x) and Quad (4x) Symmetry / Mirror drawing
+ *  - Toggleable Dot / Square studio guide grids (hidden during PNG export)
+ *  - Stroke-aware Eraser with live disc cursor
  */
 import React, { useCallback, useMemo, useRef, useState } from 'react';
 import { LayoutChangeEvent, StyleSheet, View } from 'react-native';
 import { Gesture, GestureDetector } from 'react-native-gesture-handler';
-import Svg, { Circle, Path } from 'react-native-svg';
+import Svg, { Circle, Defs, Line, Path, Pattern, Rect } from 'react-native-svg';
 import { colors, MIN_POINT_DISTANCE } from '../theme';
-import { Point, Stroke, ToolType } from '../types';
+import { GridMode, Point, Stroke, SymmetryMode, ToolType } from '../types';
 import { createId } from '../utils/id';
-import { buildSmoothPath, distance, isStrokeTouchedByEraser } from '../utils/paths';
+import {
+  buildShapeGeometry,
+  buildSmoothPath,
+  distance,
+  isStrokeTouchedByEraser,
+  mirrorPointList,
+  ShapeTool,
+} from '../utils/paths';
 import { CanvasArtwork } from './CanvasArtwork';
+
+const GUIDE_CELL = 24;
+
+function isShapeTool(tool: ToolType): tool is ShapeTool {
+  return tool === 'line' || tool === 'rect' || tool === 'circle';
+}
 
 interface CanvasProps {
   /** Already-committed strokes from the useDrawing hook. */
   strokes: Stroke[];
   /** Active tool. */
   tool: ToolType;
-  /** Pen colour (hex). */
+  /** Pen / shape / highlighter colour (hex). */
   penColor: string;
-  /** Pen thickness in px. */
+  /** Stroke thickness in px. */
   penWidth: number;
+  /** Effective opacity (0..1) for the active drawing tool. */
+  strokeOpacity: number;
   /** Eraser diameter in px. */
   eraserWidth: number;
-  /** Canvas background colour (white or dark). */
+  /** Canvas background colour. */
   background: string;
-  /** Called once a pen stroke is finished. */
-  onStrokeComplete: (stroke: Stroke) => void;
+  /** Whether the canvas background is dark (used to tint guide grids). */
+  isDarkBackground: boolean;
+  /** Mirror drawing mode. */
+  symmetry: SymmetryMode;
+  /** Background guide overlay mode. */
+  gridMode: GridMode;
+  /** Set to false briefly while capturing PNG exports so guides aren't baked in. */
+  showGuides?: boolean;
+  /** Called once a stroke (or mirrored group of strokes) is finished. */
+  onStrokesComplete: (strokes: Stroke[]) => void;
   /** Called with the ids of the strokes the eraser just touched. */
   onErase: (ids: string[]) => void;
   /** The eraser drag started / finished (used to group it into one undo step). */
@@ -49,44 +65,71 @@ interface CanvasProps {
   onSizeChange: (size: { width: number; height: number }) => void;
 }
 
+/**
+ * Turns a collected point list into path/point geometry for either freehand
+ * curves or geometric shapes, including mirrored symmetry copies.
+ */
+function buildGeometries(
+  tool: ToolType,
+  rawPoints: Point[],
+  canvasWidth: number,
+  canvasHeight: number,
+  symmetry: SymmetryMode,
+): Array<{ path: string; points: Point[] }> {
+  if (rawPoints.length === 0) {
+    return [];
+  }
+
+  const allPointLists = [
+    rawPoints,
+    ...mirrorPointList(rawPoints, canvasWidth, canvasHeight, symmetry),
+  ];
+
+  if (isShapeTool(tool)) {
+    return allPointLists.map((pts) => {
+      const start = pts[0];
+      const end = pts[pts.length - 1];
+      return buildShapeGeometry(tool, start, end);
+    });
+  }
+
+  return allPointLists.map((pts) => ({
+    path: buildSmoothPath(pts),
+    points: pts,
+  }));
+}
+
 export function Canvas({
   strokes,
   tool,
   penColor,
   penWidth,
+  strokeOpacity,
   eraserWidth,
   background,
-  onStrokeComplete,
+  isDarkBackground,
+  symmetry,
+  gridMode,
+  showGuides = true,
+  onStrokesComplete,
   onErase,
   onEraseStart,
   onEraseEnd,
   onSizeChange,
 }: CanvasProps) {
-  /** Measured size of the drawing area, in device pixels. */
   const [size, setSize] = useState({ width: 0, height: 0 });
-  /** Points of the stroke currently under the finger. */
   const [livePoints, setLivePoints] = useState<Point[]>([]);
-  /** Eraser cursor position (null when the eraser is not touching the canvas). */
   const [eraserCursor, setEraserCursor] = useState<Point | null>(null);
 
-  /**
-   * `pointsRef` mirrors `livePoints` but can be read synchronously inside the
-   * gesture callbacks (state updates are asynchronous). Assigning a brand-new
-   * array on every move keeps the finished stroke immutable — important, because
-   * the same array is then stored in the undo history.
-   */
   const pointsRef = useRef<Point[]>([]);
-  /** id of the stroke being drawn (created on touch-down). */
-  const strokeIdRef = useRef<string>('');
-  /** `strokes` is read inside the gesture callback, so mirror it in a ref. */
   const strokesRef = useRef<Stroke[]>(strokes);
   strokesRef.current = strokes;
-  /** True while an eraser drag is in progress (used for the finalize cleanup). */
+  const sizeRef = useRef(size);
+  sizeRef.current = size;
   const erasingRef = useRef(false);
 
   const eraserRadius = eraserWidth / 2;
 
-  /** Measured once the layout is known. */
   const handleLayout = useCallback(
     (event: LayoutChangeEvent) => {
       const { width, height } = event.nativeEvent.layout;
@@ -98,92 +141,91 @@ export function Canvas({
     [onSizeChange],
   );
 
-
-  /** Turn the collected points into a Stroke and hand it to the parent. */
-  const commitPenStroke = useCallback(() => {
+  const commitActiveStroke = useCallback(() => {
     const points = pointsRef.current;
-    if (points.length === 0) {
+    if (points.length === 0 || tool === 'eraser') {
       return;
     }
-    const stroke: Stroke = {
-      id: strokeIdRef.current,
-      // Pre-computing the SVG "d" string here means the renderer never has to
-      // rebuild the geometry: it just prints the path.
-      path: buildSmoothPath(points),
+
+    const { width, height } = sizeRef.current;
+    const geometries = buildGeometries(tool, points, width, height, symmetry);
+    const created: Stroke[] = geometries.map((geom) => ({
+      id: createId(),
+      path: geom.path,
       color: penColor,
       width: penWidth,
-      tool: 'pen',
-      points,
-    };
+      opacity: strokeOpacity,
+      tool,
+      points: geom.points,
+    }));
+
     pointsRef.current = [];
     setLivePoints([]);
-    onStrokeComplete(stroke);
-  }, [onStrokeComplete, penColor, penWidth]);
+    if (created.length > 0) {
+      onStrokesComplete(created);
+    }
+  }, [onStrokesComplete, penColor, penWidth, strokeOpacity, symmetry, tool]);
 
-  /**
-   * The gesture should be recreated whenever the tool/brush changes so the
-   * callbacks always close over the current values.
-   */
   const panGesture = useMemo(
     () =>
       Gesture.Pan()
-        // Activate immediately on touch-down: a drawing gesture must not have a
-        // "dead zone" at its beginning.
         .minDistance(0)
-        // Run the callbacks on the JS thread. This avoids Reanimated worklet
-        // complexity entirely and keeps the logic easy to explain.
         .runOnJS(true)
         .onStart((event) => {
           const point: Point = { x: event.x, y: event.y };
 
-          if (tool === 'pen') {
-            strokeIdRef.current = createId();
-            pointsRef.current = [point];
-            setLivePoints(pointsRef.current);
+          if (tool === 'eraser') {
+            erasingRef.current = true;
+            setEraserCursor(point);
+            onEraseStart();
             return;
           }
 
-          // ---- Eraser -------------------------------------------------
-          erasingRef.current = true;
-          setEraserCursor(point);
-          onEraseStart();
+          if (isShapeTool(tool)) {
+            pointsRef.current = [point, point];
+          } else {
+            pointsRef.current = [point];
+          }
+          setLivePoints(pointsRef.current);
         })
         .onUpdate((event) => {
           const point: Point = { x: event.x, y: event.y };
 
-          if (tool === 'pen') {
-            const points = pointsRef.current;
-            const last = points[points.length - 1];
-            // Sampling: ignore sub-pixel jitter, it only creates noise.
-            if (!last || distance(last, point) >= MIN_POINT_DISTANCE) {
-              pointsRef.current = [...points, point];
-              setLivePoints(pointsRef.current);
+          if (tool === 'eraser') {
+            setEraserCursor(point);
+            const touched = strokesRef.current
+              .filter((stroke) => isStrokeTouchedByEraser(stroke, point, eraserRadius))
+              .map((stroke) => stroke.id);
+            if (touched.length > 0) {
+              onErase(touched);
             }
             return;
           }
 
-          // ---- Eraser ---------------------------------------------------
-          setEraserCursor(point);
-          // Hit-test every stroke and remove the ones the eraser disc touches.
-          const touched = strokesRef.current
-            .filter((stroke) => isStrokeTouchedByEraser(stroke, point, eraserRadius))
-            .map((stroke) => stroke.id);
-          if (touched.length > 0) {
-            onErase(touched);
+          if (isShapeTool(tool)) {
+            const start = pointsRef.current[0] ?? point;
+            pointsRef.current = [start, point];
+            setLivePoints(pointsRef.current);
+            return;
+          }
+
+          const points = pointsRef.current;
+          const last = points[points.length - 1];
+          if (!last || distance(last, point) >= MIN_POINT_DISTANCE) {
+            pointsRef.current = [...points, point];
+            setLivePoints(pointsRef.current);
           }
         })
         .onEnd(() => {
-          if (tool === 'pen') {
-            commitPenStroke();
+          if (tool === 'eraser') {
+            erasingRef.current = false;
+            setEraserCursor(null);
+            onEraseEnd();
             return;
           }
-          erasingRef.current = false;
-          setEraserCursor(null);
-          onEraseEnd();
+          commitActiveStroke();
         })
         .onFinalize(() => {
-          // Safety net: if the gesture is cancelled (e.g. the OS steals the
-          // touch) `onEnd` never fires, so clean up any leftover state here.
           if (pointsRef.current.length > 0) {
             pointsRef.current = [];
             setLivePoints([]);
@@ -194,16 +236,87 @@ export function Canvas({
             onEraseEnd();
           }
         }),
-    [tool, eraserRadius, commitPenStroke, onErase, onEraseStart, onEraseEnd],
+    [tool, eraserRadius, commitActiveStroke, onErase, onEraseStart, onEraseEnd],
   );
 
-  // The live path is rebuilt on every frame — this is the only "expensive" work
-  // left in the render pass, and it is O(number of points in this stroke).
-  const livePath = useMemo(() => buildSmoothPath(livePoints), [livePoints]);
+  const livePaths = useMemo(
+    () =>
+      tool === 'eraser'
+        ? []
+        : buildGeometries(tool, livePoints, size.width, size.height, symmetry).map((g) => g.path),
+    [tool, livePoints, size.width, size.height, symmetry],
+  );
+
+  const guideColor = isDarkBackground
+    ? 'rgba(148, 163, 184, 0.22)'
+    : 'rgba(100, 116, 139, 0.20)';
+
+  const safeW = Math.max(1, size.width);
+  const safeH = Math.max(1, size.height);
 
   return (
     <GestureDetector gesture={panGesture}>
       <View style={[styles.root, { backgroundColor: background }]} onLayout={handleLayout}>
+        {/* Optional background dot/square grid + symmetry axis guides */}
+        {showGuides && (gridMode !== 'none' || symmetry !== 'off') ? (
+          <Svg
+            style={StyleSheet.absoluteFill}
+            width={size.width}
+            height={size.height}
+            viewBox={`0 0 ${safeW} ${safeH}`}
+            pointerEvents="none"
+          >
+            {gridMode !== 'none' ? (
+              <>
+                <Defs>
+                  <Pattern
+                    id="canvas-guide-pattern"
+                    width={GUIDE_CELL}
+                    height={GUIDE_CELL}
+                    patternUnits="userSpaceOnUse"
+                  >
+                    {gridMode === 'dots' ? (
+                      <Circle cx={GUIDE_CELL / 2} cy={GUIDE_CELL / 2} r={1.25} fill={guideColor} />
+                    ) : (
+                      <Path
+                        d={`M ${GUIDE_CELL} 0 L 0 0 0 ${GUIDE_CELL}`}
+                        fill="none"
+                        stroke={guideColor}
+                        strokeWidth={0.8}
+                      />
+                    )}
+                  </Pattern>
+                </Defs>
+                <Rect width={safeW} height={safeH} fill="url(#canvas-guide-pattern)" />
+              </>
+            ) : null}
+
+            {symmetry !== 'off' && size.width > 0 ? (
+              <Line
+                x1={size.width / 2}
+                y1={0}
+                x2={size.width / 2}
+                y2={size.height}
+                stroke="rgba(99, 102, 241, 0.36)"
+                strokeWidth={1.2}
+                strokeDasharray="6 6"
+              />
+            ) : null}
+
+            {symmetry === 'quad' && size.height > 0 ? (
+              <Line
+                x1={0}
+                y1={size.height / 2}
+                x2={size.width}
+                y2={size.height / 2}
+                stroke="rgba(99, 102, 241, 0.36)"
+                strokeWidth={1.2}
+                strokeDasharray="6 6"
+              />
+            ) : null}
+          </Svg>
+        ) : null}
+
         {/* Committed strokes (memoised). */}
         <CanvasArtwork
           strokes={strokes}
@@ -213,25 +326,26 @@ export function Canvas({
           designHeight={size.height}
         />
 
-        {/* Live stroke + eraser cursor, painted on a separate SVG layer so the
-            memoised artwork above is never invalidated. */}
+        {/* Live stroke / shape + mirrored previews + eraser cursor */}
         <Svg
           style={StyleSheet.absoluteFill}
           width={size.width}
           height={size.height}
-          viewBox={`0 0 ${Math.max(1, size.width)} ${Math.max(1, size.height)}`}
+          viewBox={`0 0 ${safeW} ${safeH}`}
           pointerEvents="none"
         >
-          {livePath ? (
+          {livePaths.map((d, index) => (
             <Path
-              d={livePath}
+              key={index}
+              d={d}
               stroke={penColor}
               strokeWidth={penWidth}
+              strokeOpacity={strokeOpacity}
               strokeLinecap="round"
               strokeLinejoin="round"
               fill="none"
             />
-          ) : null}
+          ))}
 
           {eraserCursor ? (
             <Circle

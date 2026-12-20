@@ -1,16 +1,14 @@
 /**
- * DrawingScreen — the main screen of the app.
+ * DrawingScreen — the main studio canvas screen.
  *
- * It owns everything the user can change (tool, colour, brush size, canvas
- * background, favourite state) and delegates the heavy lifting:
- *
- *   useDrawing()  -> strokes + undo/redo history
- *   <Canvas />    -> gesture handling and rendering
- *   <Toolbar />   -> undo / redo / tools / preview / share
- *   <SizePicker />, <ColorPicker /> -> brush and colour rows
- *   <PreviewModal /> -> full-screen clean view
+ * Features:
+ *  - Tools: Pen, Marker (Highlighter), Line, Rectangle, Circle, Eraser
+ *  - Brush thickness + opacity controls with live preview
+ *  - Horizontal (2x) and Quad (4x) Symmetry / Mirror drawing
+ *  - Dot & Square studio guide grids (hidden automatically on PNG export)
+ *  - Curated Canvas Paper backgrounds
+ *  - Rename, Save locally, Favourite, Preview, Share PNG, and Export to Photos
  */
-import { Feather } from '@expo/vector-icons';
 import { usePreventRemove } from '@react-navigation/native';
 import { NativeStackScreenProps } from '@react-navigation/native-stack';
 import * as MediaLibrary from 'expo-media-library';
@@ -29,15 +27,26 @@ import {
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import ViewShot from 'react-native-view-shot';
 import type { ViewShotRef } from 'react-native-view-shot';
+import { BackgroundPickerModal } from '../components/BackgroundPickerModal';
 import { Canvas } from '../components/Canvas';
 import { ColorPicker } from '../components/ColorPicker';
 import { IconButton } from '../components/IconButton';
 import { PreviewModal } from '../components/PreviewModal';
+import { RenameModal } from '../components/RenameModal';
 import { SizePicker } from '../components/SizePicker';
 import { Toolbar } from '../components/Toolbar';
+import { ToolRail } from '../components/ToolRail';
 import { useDrawing } from '../hooks/useDrawing';
-import { colors, ERASER_SIZES, fontSize, PEN_SIZES, radius, spacing } from '../theme';
-import type { Drawing, RootStackParamList, Stroke, ToolType } from '../types';
+import {
+  colors,
+  ERASER_SIZES,
+  fontSize,
+  HIGHLIGHTER_DEFAULT_OPACITY,
+  PEN_SIZES,
+  radius,
+  spacing,
+} from '../theme';
+import type { Drawing, GridMode, RootStackParamList, Stroke, SymmetryMode, ToolType } from '../types';
 import { createDrawingName } from '../utils/format';
 import { selectionFeedback, successFeedback, warningFeedback } from '../utils/haptics';
 import { createId } from '../utils/id';
@@ -45,17 +54,35 @@ import { loadDrawings, upsertDrawing } from '../utils/storage';
 
 type Props = NativeStackScreenProps<RootStackParamList, 'Drawing'>;
 
-/** Index of the default pen size (8 px) inside PEN_SIZES. */
 const DEFAULT_PEN_SIZE_INDEX = 2;
-/** Index of the default eraser size (28 px) inside ERASER_SIZES. */
 const DEFAULT_ERASER_SIZE_INDEX = 2;
 
-/**
- * react-native-view-shot returns a bare path on iOS and an already-prefixed
- * `file://` URI on Android. Normalise it so sharing and MediaLibrary both work.
- */
+const SYMMETRY_CYCLE: SymmetryMode[] = ['off', 'horizontal', 'quad'];
+const GRID_CYCLE: GridMode[] = ['none', 'dots', 'grid'];
+
 function toFileUri(path: string): string {
   return path.startsWith('file://') || path.startsWith('content://') ? path : `file://${path}`;
+}
+
+function nextInCycle<T>(items: readonly T[], current: T): T {
+  const index = items.indexOf(current);
+  return items[(index + 1) % items.length];
+}
+
+function isDarkHex(hex: string): boolean {
+  const preset = colors.canvasPresets.find(
+    (p) => p.color.toLowerCase() === hex.toLowerCase(),
+  );
+  if (preset) {
+    return preset.dark;
+  }
+  return hex.toLowerCase() === colors.canvasDark.toLowerCase();
+}
+
+function waitNextFrames(): Promise<void> {
+  return new Promise((resolve) => {
+    requestAnimationFrame(() => requestAnimationFrame(() => resolve()));
+  });
 }
 
 export function DrawingScreen({ navigation, route }: Props) {
@@ -66,7 +93,7 @@ export function DrawingScreen({ navigation, route }: Props) {
     strokes,
     canUndo,
     canRedo,
-    addStroke,
+    addStrokes,
     removeStrokes,
     beginErase,
     endErase,
@@ -76,43 +103,41 @@ export function DrawingScreen({ navigation, route }: Props) {
     reset,
   } = useDrawing();
 
-  // ---- Tool + brush settings --------------------------------------------
+  // ---- Tool + studio settings -------------------------------------------
   const [tool, setTool] = useState<ToolType>('pen');
   const [penColor, setPenColor] = useState<string>(colors.palette[0]);
   const [penSizeIndex, setPenSizeIndex] = useState(DEFAULT_PEN_SIZE_INDEX);
   const [eraserSizeIndex, setEraserSizeIndex] = useState(DEFAULT_ERASER_SIZE_INDEX);
-  const [isDarkCanvas, setIsDarkCanvas] = useState(false);
+  const [penOpacity, setPenOpacity] = useState<number>(1);
+  const [canvasBackground, setCanvasBackground] = useState<string>(colors.canvasLight);
+  const [symmetry, setSymmetry] = useState<SymmetryMode>('off');
+  const [gridMode, setGridMode] = useState<GridMode>('none');
 
-  // ---- Screen state ------------------------------------------------------
+  // ---- Screen & persistence state ---------------------------------------
   const [canvasSize, setCanvasSize] = useState({ width: 0, height: 0 });
   const [previewVisible, setPreviewVisible] = useState(false);
+  const [paperModalVisible, setPaperModalVisible] = useState(false);
+  const [renameModalVisible, setRenameModalVisible] = useState(false);
+  const [drawingName, setDrawingName] = useState<string>('Untitled Sketch');
   const [favorite, setFavorite] = useState(false);
   const [currentDrawingId, setCurrentDrawingId] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
-  /**
-   * The exact array of strokes that is currently stored on disk (or `null`
-   * while the drawing has never been saved). Because the reducer always
-   * creates a NEW array when something changes, a simple reference comparison
-   * tells us whether there are unsaved changes.
-   */
+  const [exporting, setExporting] = useState(false);
   const [savedStrokes, setSavedStrokes] = useState<Stroke[] | null>(null);
 
-  /** Wraps the canvas so react-native-view-shot can turn it into a PNG. */
   const canvasRef = useRef<ViewShotRef | null>(null);
 
-  // ---- Derived values ----------------------------------------------------
-  const canvasBackground = isDarkCanvas ? colors.canvasDark : colors.canvasLight;
+  // ---- Derived values ---------------------------------------------------
+  const isDarkCanvas = isDarkHex(canvasBackground);
   const penWidth = PEN_SIZES[penSizeIndex];
   const eraserWidth = ERASER_SIZES[eraserSizeIndex];
-  const sizes = tool === 'pen' ? PEN_SIZES : ERASER_SIZES;
-  const selectedSizeIndex = tool === 'pen' ? penSizeIndex : eraserSizeIndex;
+  const sizes = tool === 'eraser' ? ERASER_SIZES : PEN_SIZES;
+  const selectedSizeIndex = tool === 'eraser' ? eraserSizeIndex : penSizeIndex;
+  const strokeOpacity = tool === 'highlighter' ? HIGHLIGHTER_DEFAULT_OPACITY : penOpacity;
   const hasContent = strokes.length > 0;
-  /** True when there is something on the canvas that has not been saved yet. */
   const hasUnsavedChanges = hasContent && strokes !== savedStrokes;
 
-  // ---- Ask before throwing away unsaved work -----------------------------
-  // `usePreventRemove` is React Navigation's official way of intercepting the
-  // back button, the header back arrow and the Android hardware back key.
+  // ---- Ask before discarding unsaved work -------------------------------
   usePreventRemove(hasUnsavedChanges, ({ data }) => {
     Alert.alert('Discard drawing?', 'You have unsaved changes on the canvas.', [
       { text: 'Cancel', style: 'cancel' },
@@ -124,7 +149,7 @@ export function DrawingScreen({ navigation, route }: Props) {
     ]);
   });
 
-  // ---- Load a drawing opened from the gallery ----------------------------
+  // ---- Load existing drawing when opened from Gallery -------------------
   const drawingIdToOpen = route.params?.drawingId;
   useEffect(() => {
     if (!drawingIdToOpen) {
@@ -138,12 +163,12 @@ export function DrawingScreen({ navigation, route }: Props) {
       if (!found || cancelled) {
         return;
       }
-      // Replace the canvas content and reset the undo history.
       reset(found.strokes);
       setSavedStrokes(found.strokes);
       setFavorite(found.favorite);
       setCurrentDrawingId(found.id);
-      setIsDarkCanvas(found.background === colors.canvasDark);
+      setDrawingName(found.name);
+      setCanvasBackground(found.background ?? colors.canvasLight);
     })();
 
     return () => {
@@ -151,12 +176,11 @@ export function DrawingScreen({ navigation, route }: Props) {
     };
   }, [drawingIdToOpen, reset]);
 
-  // ---- Canvas size (used by the preview and when saving) -----------------
+  // ---- Canvas & brush callbacks -----------------------------------------
   const handleCanvasSize = useCallback((size: { width: number; height: number }) => {
     setCanvasSize(size);
   }, []);
 
-  // ---- Tool / brush selection -------------------------------------------
   const handleChangeTool = useCallback((next: ToolType) => {
     setTool(next);
     selectionFeedback();
@@ -164,10 +188,10 @@ export function DrawingScreen({ navigation, route }: Props) {
 
   const handleSelectSize = useCallback(
     (index: number) => {
-      if (tool === 'pen') {
-        setPenSizeIndex(index);
-      } else {
+      if (tool === 'eraser') {
         setEraserSizeIndex(index);
+      } else {
+        setPenSizeIndex(index);
       }
       selectionFeedback();
     },
@@ -179,12 +203,27 @@ export function DrawingScreen({ navigation, route }: Props) {
     selectionFeedback();
   }, []);
 
-  const handleToggleCanvas = useCallback(() => {
-    setIsDarkCanvas((previous) => !previous);
+  const handleSelectOpacity = useCallback((opacity: number) => {
+    setPenOpacity(opacity);
     selectionFeedback();
   }, []);
 
-  // ---- History -----------------------------------------------------------
+  const handleCycleSymmetry = useCallback(() => {
+    setSymmetry((prev) => nextInCycle(SYMMETRY_CYCLE, prev));
+    selectionFeedback();
+  }, []);
+
+  const handleCycleGrid = useCallback(() => {
+    setGridMode((prev) => nextInCycle(GRID_CYCLE, prev));
+    selectionFeedback();
+  }, []);
+
+  const handleSelectBackground = useCallback((color: string) => {
+    setCanvasBackground(color);
+    selectionFeedback();
+  }, []);
+
+  // ---- History ----------------------------------------------------------
   const handleUndo = useCallback(() => {
     undo();
     selectionFeedback();
@@ -209,31 +248,30 @@ export function DrawingScreen({ navigation, route }: Props) {
     ]);
   }, [clear]);
 
-  // ---- Capturing the canvas as a PNG ------------------------------------
+  // ---- Capturing the canvas cleanly (hiding guides for PNG export) ------
   const captureCanvas = useCallback(async (): Promise<string | null> => {
     try {
       if (!canvasRef.current) {
         return null;
       }
-      // The ViewShot component waits for the first onLayout, so the view is
-      // guaranteed to have a real size by the time the user taps a button.
+      const needsGuideHide = gridMode !== 'none' || symmetry !== 'off';
+      if (needsGuideHide) {
+        setExporting(true);
+        await waitNextFrames();
+      }
       const uri = await canvasRef.current.capture();
       return toFileUri(uri);
     } catch (error) {
       console.warn('[drawing] Failed to capture the canvas', error);
       return null;
+    } finally {
+      setExporting(false);
     }
-  }, []);
+  }, [gridMode, symmetry]);
 
-  // ---- Saving the drawing (vector strokes) into local storage -----------
-  /**
-   * Writes the current drawing to AsyncStorage, creating a new record the first
-   * time. Also refreshes the thumbnail, which is what the gallery grid shows.
-   *
-   * @returns The saved record, or `null` when there is nothing to save.
-   */
+  // ---- Saving locally ---------------------------------------------------
   const persistDrawing = useCallback(
-    async (options: { favorite?: boolean } = {}): Promise<Drawing | null> => {
+    async (options: { favorite?: boolean; name?: string } = {}): Promise<Drawing | null> => {
       const strokesAtSave = strokes;
       if (strokesAtSave.length === 0) {
         return null;
@@ -243,17 +281,20 @@ export function DrawingScreen({ navigation, route }: Props) {
       const existing = (await loadDrawings()).find((item) => item.id === id);
       const thumbnailUri = await captureCanvas();
       const now = Date.now();
+      const resolvedName =
+        options.name ??
+        existing?.name ??
+        (drawingName !== 'Untitled Sketch' ? drawingName : createDrawingName(now));
 
       const record: Drawing = {
         id,
-        name: existing?.name ?? createDrawingName(now),
+        name: resolvedName,
         createdAt: existing?.createdAt ?? now,
         updatedAt: now,
         strokes: strokesAtSave,
         thumbnailUri: thumbnailUri ?? existing?.thumbnailUri ?? null,
         favorite: options.favorite ?? existing?.favorite ?? favorite,
         background: canvasBackground,
-        // Remember the coordinate space so the gallery can scale the artwork.
         canvasWidth: canvasSize.width,
         canvasHeight: canvasSize.height,
       };
@@ -261,12 +302,51 @@ export function DrawingScreen({ navigation, route }: Props) {
       await upsertDrawing(record);
 
       setCurrentDrawingId(id);
+      setDrawingName(record.name);
       setFavorite(record.favorite);
-      // Marking this exact array as "on disk" makes hasUnsavedChanges false.
       setSavedStrokes(strokesAtSave);
       return record;
     },
-    [strokes, currentDrawingId, favorite, canvasBackground, canvasSize, captureCanvas],
+    [strokes, currentDrawingId, drawingName, favorite, canvasBackground, canvasSize, captureCanvas],
+  );
+
+  const handleSaveLocal = useCallback(async () => {
+    if (busy) {
+      return;
+    }
+    if (!hasContent) {
+      Alert.alert('Nothing to save', 'Draw something on the canvas first.');
+      return;
+    }
+    setBusy(true);
+    try {
+      const saved = await persistDrawing();
+      if (saved) {
+        successFeedback();
+      }
+    } catch (error) {
+      console.warn('[drawing] Save failed', error);
+      Alert.alert('Could not save', 'Something went wrong while saving the drawing.');
+    } finally {
+      setBusy(false);
+    }
+  }, [busy, hasContent, persistDrawing]);
+
+  const handleRenameSubmit = useCallback(
+    async (nextName: string) => {
+      setRenameModalVisible(false);
+      setDrawingName(nextName);
+      selectionFeedback();
+      if (hasContent) {
+        setBusy(true);
+        try {
+          await persistDrawing({ name: nextName });
+        } finally {
+          setBusy(false);
+        }
+      }
+    },
+    [hasContent, persistDrawing],
   );
 
   // ---- Share (expo-sharing) ---------------------------------------------
@@ -299,7 +379,7 @@ export function DrawingScreen({ navigation, route }: Props) {
     }
   }, [hasContent, busy, captureCanvas]);
 
-  // ---- Save as PNG into the device gallery (expo-media-library) ---------
+  // ---- Export PNG to device Photos --------------------------------------
   const handleSaveToGallery = useCallback(async () => {
     if (!hasContent || busy) {
       return;
@@ -312,40 +392,27 @@ export function DrawingScreen({ navigation, route }: Props) {
         return;
       }
 
-      // Permission notes (important on Android):
-      //
-      //  • Adding a *new* image to the gallery needs NO runtime permission on
-      //    Android 11 (API 30) and newer — the app owns the asset it inserts
-      //    into MediaStore, so the save below just works.
-      //  • Expo Go *cannot* grant the granular "photo"/"video" permission at
-      //    all: requestPermissionsAsync() with those rejects with
-      //    "Expo Go can no longer provide full access to the media library".
-      //    That is why we no longer request read access just to save.
-      //  • Android 10 and older need WRITE_EXTERNAL_STORAGE, so only there do
-      //    we make a best-effort request. It never blocks the save.
       if (Platform.OS === 'android' && typeof Platform.Version === 'number' && Platform.Version < 30) {
         try {
           await MediaLibrary.requestPermissionsAsync(true);
         } catch {
-          // Ignore (e.g. restricted environments) and try the save anyway.
+          // Best-effort fallback on Android 10 and older.
         }
       }
 
-      // The v58 media-library API creates the asset straight from a file URI.
       await MediaLibrary.Asset.create(uri);
-      // Keep a local (vector) copy too, so it shows up under "My Drawings".
       await persistDrawing();
       successFeedback();
-      Alert.alert('Saved', 'Your drawing has been saved to the device gallery.');
+      Alert.alert('Exported', 'Saved to your device photos and My Drawings.');
     } catch (error) {
       console.warn('[drawing] Save to gallery failed', error);
-      Alert.alert('Save failed', 'Something went wrong while saving the drawing.');
+      Alert.alert('Export failed', 'Something went wrong while saving the drawing.');
     } finally {
       setBusy(false);
     }
   }, [hasContent, busy, captureCanvas, persistDrawing]);
 
-  // ---- Favourite (heart) -------------------------------------------------
+  // ---- Favourite (heart) ------------------------------------------------
   const handleToggleFavorite = useCallback(async () => {
     if (busy) {
       return;
@@ -356,7 +423,6 @@ export function DrawingScreen({ navigation, route }: Props) {
     }
     setBusy(true);
     try {
-      // Tapping the heart marks the drawing as favourite AND saves it locally.
       const saved = await persistDrawing({ favorite: !favorite });
       if (saved) {
         successFeedback();
@@ -369,9 +435,6 @@ export function DrawingScreen({ navigation, route }: Props) {
     }
   }, [busy, hasContent, persistDrawing, favorite]);
 
-  // ---- Navigation --------------------------------------------------------
-  // "My Drawings" is always underneath in the stack, so the arrow simply pops
-  // back to it (the "Discard drawing?" guard above runs first if needed).
   const handleBack = useCallback(() => navigation.goBack(), [navigation]);
   const handleOpenPreview = useCallback(() => setPreviewVisible(true), []);
   const handleClosePreview = useCallback(() => setPreviewVisible(false), []);
@@ -383,7 +446,7 @@ export function DrawingScreen({ navigation, route }: Props) {
       <StatusBar style="light" />
 
       {/* ---- App bar -------------------------------------------------- */}
-      <View style={[styles.appBar, { paddingTop: insets.top + spacing.sm }]}>
+      <View style={[styles.appBar, { paddingTop: insets.top + spacing.xs }]}>
         <View style={styles.appBarSide}>
           <IconButton
             name="arrow-left"
@@ -391,10 +454,32 @@ export function DrawingScreen({ navigation, route }: Props) {
             accessibilityLabel="Go back"
           />
         </View>
-        <Text style={styles.title} numberOfLines={1}>
-          Drawing Board
-        </Text>
+
+        <Pressable
+          style={styles.titleContainer}
+          onPress={() => setRenameModalVisible(true)}
+          accessibilityRole="button"
+          accessibilityLabel={`Drawing title: ${drawingName}. Tap to rename`}
+        >
+          <View style={styles.titleRow}>
+            <Text style={styles.title} numberOfLines={1}>
+              {drawingName}
+            </Text>
+            {hasUnsavedChanges ? <View style={styles.unsavedDot} /> : null}
+          </View>
+          <Text style={styles.subtitle}>
+            {strokes.length} {strokes.length === 1 ? 'stroke' : 'strokes'} • Tap to rename
+          </Text>
+        </Pressable>
+
         <View style={[styles.appBarSide, styles.appBarSideRight]}>
+          <IconButton
+            name="save"
+            active={hasContent && !hasUnsavedChanges}
+            onPress={handleSaveLocal}
+            disabled={!hasContent || busy}
+            accessibilityLabel="Save drawing"
+          />
           <IconButton
             name="heart"
             active={favorite}
@@ -405,29 +490,21 @@ export function DrawingScreen({ navigation, route }: Props) {
         </View>
       </View>
 
-      {/* ---- Toolbar + brush controls --------------------------------- */}
-      <View style={styles.controls}>
+      {/* ---- Top action strip ----------------------------------------- */}
+      <View style={styles.topStrip}>
         <Toolbar
           canUndo={canUndo}
           canRedo={canRedo}
           onUndo={handleUndo}
           onRedo={handleRedo}
-          tool={tool}
-          onChangeTool={handleChangeTool}
+          symmetry={symmetry}
+          onCycleSymmetry={handleCycleSymmetry}
+          gridMode={gridMode}
+          onCycleGrid={handleCycleGrid}
           onPreview={handleOpenPreview}
           onShare={handleShare}
           hasContent={hasContent}
         />
-        <SizePicker
-          sizes={sizes}
-          selectedIndex={selectedSizeIndex}
-          onSelect={handleSelectSize}
-        />
-        {/* The eraser has no colour, so the colour row is disabled while it is
-            the active tool. */}
-        <View style={tool === 'eraser' ? styles.disabled : undefined} pointerEvents={tool === 'eraser' ? 'none' : 'auto'}>
-          <ColorPicker palette={palette} selected={penColor} onSelect={handleSelectColor} />
-        </View>
       </View>
 
       {/* ---- Canvas --------------------------------------------------- */}
@@ -441,15 +518,19 @@ export function DrawingScreen({ navigation, route }: Props) {
           tool={tool}
           penColor={penColor}
           penWidth={penWidth}
+          strokeOpacity={strokeOpacity}
           eraserWidth={eraserWidth}
           background={canvasBackground}
-          onStrokeComplete={addStroke}
+          isDarkBackground={isDarkCanvas}
+          symmetry={symmetry}
+          gridMode={gridMode}
+          showGuides={!exporting}
+          onStrokesComplete={addStrokes}
           onErase={removeStrokes}
           onEraseStart={beginErase}
           onEraseEnd={endErase}
           onSizeChange={handleCanvasSize}
         />
-        {/* A small spinner while a PNG is being produced / uploaded. */}
         {busy ? (
           <View style={styles.busyOverlay} pointerEvents="none">
             <ActivityIndicator color={colors.accent} size="large" />
@@ -457,39 +538,83 @@ export function DrawingScreen({ navigation, route }: Props) {
         ) : null}
       </ViewShot>
 
-      {/* ---- Secondary actions ---------------------------------------- */}
-      <View style={styles.bottomBar}>
-        <IconButton
-          name="trash-2"
-          label="Clear"
-          onPress={handleClear}
-          disabled={!hasContent}
-          accessibilityLabel="Clear canvas"
-        />
-        <IconButton
-          name="download"
-          label="Save"
-          onPress={handleSaveToGallery}
-          disabled={!hasContent || busy}
-          accessibilityLabel="Save to device gallery"
-        />
-        <IconButton
-          name={isDarkCanvas ? 'sun' : 'moon'}
-          label={isDarkCanvas ? 'Light' : 'Dark'}
-          onPress={handleToggleCanvas}
-          accessibilityLabel="Toggle canvas background"
-        />
-      </View>
-      <View style={{ height: insets.bottom + spacing.sm }} />
+      {/* ---- Bottom studio dock --------------------------------------- */}
+      <View style={[styles.studioDock, { paddingBottom: Math.max(insets.bottom, spacing.sm) }]}>
+        <ToolRail tool={tool} onChangeTool={handleChangeTool} />
 
-      {/* ---- Full-screen preview -------------------------------------- */}
+        <SizePicker
+          sizes={sizes}
+          selectedIndex={selectedSizeIndex}
+          onSelect={handleSelectSize}
+          previewColor={penColor}
+          opacity={strokeOpacity}
+          onSelectOpacity={tool === 'highlighter' ? undefined : handleSelectOpacity}
+          isEraser={tool === 'eraser'}
+        />
+
+        <View
+          style={tool === 'eraser' ? styles.disabled : undefined}
+          pointerEvents={tool === 'eraser' ? 'none' : 'auto'}
+        >
+          <ColorPicker palette={palette} selected={penColor} onSelect={handleSelectColor} />
+        </View>
+
+        <View style={styles.bottomBar}>
+          <IconButton
+            name="trash-2"
+            label="Clear"
+            size={17}
+            style={styles.bottomBtn}
+            onPress={handleClear}
+            disabled={!hasContent}
+            accessibilityLabel="Clear canvas"
+          />
+          <IconButton
+            name="layers"
+            label="Paper"
+            size={17}
+            style={styles.bottomBtn}
+            onPress={() => {
+              selectionFeedback();
+              setPaperModalVisible(true);
+            }}
+            accessibilityLabel="Choose canvas paper colour"
+          />
+          <IconButton
+            name="download"
+            label="Export"
+            size={17}
+            style={styles.bottomBtn}
+            onPress={handleSaveToGallery}
+            disabled={!hasContent || busy}
+            accessibilityLabel="Export PNG to device photos"
+          />
+        </View>
+      </View>
+
+      {/* ---- Modals --------------------------------------------------- */}
       <PreviewModal
         visible={previewVisible}
         strokes={strokes}
         canvasWidth={canvasSize.width}
         canvasHeight={canvasSize.height}
         background={canvasBackground}
+        onShare={handleShare}
         onClose={handleClosePreview}
+      />
+
+      <BackgroundPickerModal
+        visible={paperModalVisible}
+        selectedColor={canvasBackground}
+        onSelect={handleSelectBackground}
+        onClose={() => setPaperModalVisible(false)}
+      />
+
+      <RenameModal
+        visible={renameModalVisible}
+        initialName={drawingName}
+        onCancel={() => setRenameModalVisible(false)}
+        onSave={handleRenameSubmit}
       />
     </View>
   );
@@ -504,41 +629,58 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     paddingHorizontal: spacing.md,
-    paddingBottom: spacing.sm,
+    paddingBottom: spacing.xs,
   },
-  // Both sides get the same fixed width so the title stays perfectly centred.
   appBarSide: {
-    width: 96,
+    width: 88,
     flexDirection: 'row',
     alignItems: 'center',
   },
   appBarSideRight: {
     justifyContent: 'flex-end',
+    gap: 2,
+  },
+  titleContainer: {
+    flex: 1,
+    alignItems: 'center',
+    justifyContent: 'center',
+    paddingHorizontal: spacing.xs,
+  },
+  titleRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
   },
   title: {
-    flex: 1,
-    textAlign: 'center',
     color: colors.textPrimary,
-    fontSize: fontSize.lg,
+    fontSize: fontSize.md,
     fontWeight: '700',
-    letterSpacing: 0.3,
+    letterSpacing: 0.2,
   },
-  controls: {
-    paddingHorizontal: spacing.md,
-    paddingBottom: spacing.sm,
+  unsavedDot: {
+    width: 7,
+    height: 7,
+    borderRadius: radius.pill,
+    backgroundColor: colors.accentLight,
   },
-  disabled: {
-    opacity: 0.4,
+  subtitle: {
+    color: colors.textMuted,
+    fontSize: 10,
+    fontWeight: '500',
+    marginTop: 1,
+  },
+  topStrip: {
+    paddingHorizontal: spacing.sm,
+    paddingBottom: spacing.xs,
   },
   canvasCard: {
     flex: 1,
     minHeight: 200,
-    marginHorizontal: spacing.lg,
-    marginVertical: spacing.sm,
+    marginHorizontal: spacing.md,
+    marginBottom: spacing.sm,
     borderRadius: radius.xl,
     borderWidth: 1,
     borderColor: colors.canvasBorder,
-    // The rounded corners must clip the drawing.
     overflow: 'hidden',
   },
   busyOverlay: {
@@ -551,12 +693,29 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
     backgroundColor: 'rgba(3, 7, 18, 0.35)',
   },
+  studioDock: {
+    backgroundColor: colors.surface,
+    borderTopLeftRadius: radius.xl,
+    borderTopRightRadius: radius.xl,
+    borderTopWidth: 1,
+    borderColor: colors.border,
+    paddingTop: spacing.sm,
+    paddingHorizontal: spacing.sm,
+    gap: 2,
+  },
+  disabled: {
+    opacity: 0.35,
+  },
   bottomBar: {
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'center',
     gap: spacing.sm,
-    paddingTop: spacing.sm,
-    paddingHorizontal: spacing.lg,
+    paddingTop: spacing.xs,
+    paddingBottom: spacing.xs,
+  },
+  bottomBtn: {
+    height: 36,
+    paddingHorizontal: spacing.md,
   },
 });

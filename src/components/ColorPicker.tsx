@@ -71,12 +71,12 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     paddingHorizontal: spacing.sm,
-    paddingVertical: spacing.sm,
+    paddingVertical: spacing.xs + 2,
   },
   label: {
     color: colors.textSecondary,
-    fontSize: fontSize.md,
-    marginRight: spacing.md,
+    fontSize: fontSize.sm,
+    marginRight: spacing.sm,
     fontWeight: '600',
   },
   scrollContent: {
@@ -85,21 +85,21 @@ const styles = StyleSheet.create({
   },
   // The outer ring (becomes the accent ring when selected).
   ring: {
-    width: 36,
-    height: 36,
+    width: 32,
+    height: 32,
     borderRadius: radius.pill,
     alignItems: 'center',
     justifyContent: 'center',
     borderWidth: 2,
     borderColor: 'transparent',
-    marginRight: spacing.sm,
+    marginRight: spacing.xs + 2,
   },
   ringActive: {
     borderColor: colors.accent,
   },
   swatch: {
-    width: 24,
-    height: 24,
+    width: 22,
+    height: 22,
     borderRadius: radius.pill,
   },
   swatchIdle: {
@@ -107,8 +107,8 @@ const styles = StyleSheet.create({
     borderColor: 'rgba(255,255,255,0.22)',
   },
   swatchActive: {
-    width: 26,
-    height: 26,
+    width: 24,
+    height: 24,
     borderWidth: 1,
     borderColor: 'rgba(255,255,255,0.35)',
   },

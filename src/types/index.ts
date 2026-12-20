@@ -5,8 +5,14 @@
  * to explain in a viva, and to refactor later.
  */
 
-/** The two drawing tools available in the toolbar. */
-export type ToolType = 'pen' | 'eraser';
+/** The drawing tools available in the studio toolbar. */
+export type ToolType = 'pen' | 'highlighter' | 'line' | 'rect' | 'circle' | 'eraser';
+
+/** Symmetry modes for mirrored / mandala drawing. */
+export type SymmetryMode = 'off' | 'horizontal' | 'quad';
+
+/** Optional visual guide grid rendered behind strokes on the canvas. */
+export type GridMode = 'none' | 'dots' | 'grid';
 
 /** A single 2D point on the canvas, in canvas-local coordinates. */
 export interface Point {
@@ -32,9 +38,11 @@ export interface Stroke {
   color: string;
   /** Stroke thickness in device-independent pixels. */
   width: number;
+  /** Stroke opacity from 0..1 (defaults to 1 when omitted). */
+  opacity?: number;
   /** Which tool created this stroke. */
   tool: ToolType;
-  /** Raw sampled points that make up the stroke. */
+  /** Raw sampled points that make up the stroke (used for eraser hit-testing). */
   points: Point[];
 }
 
@@ -82,6 +90,8 @@ export interface TeamMember {
   name: string;
   rollNumber: string;
   role?: string;
+  email?: string;
+  linkedinUrl?: string;
 }
 
 /**
