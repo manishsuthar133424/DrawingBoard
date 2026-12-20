@@ -27,6 +27,7 @@ import {
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { CanvasArtwork } from '../components/CanvasArtwork';
 import { IconButton } from '../components/IconButton';
+import { PreviewModal } from '../components/PreviewModal';
 import { RenameModal } from '../components/RenameModal';
 import { colors, fontSize, radius, spacing } from '../theme';
 import type { Drawing, GallerySortOrder, RootStackParamList } from '../types';
@@ -62,6 +63,7 @@ export function GalleryScreen({ navigation }: Props) {
   const [filterTab, setFilterTab] = useState<FilterTab>('all');
   const [sortOrder, setSortOrder] = useState<GallerySortOrder>('newest');
   const [renameTarget, setRenameTarget] = useState<Drawing | null>(null);
+  const [replayTarget, setReplayTarget] = useState<Drawing | null>(null);
 
   const itemWidth = (screenWidth - spacing.lg * 2 - spacing.md * (COLUMNS - 1)) / COLUMNS;
   const thumbHeight = Math.round(itemWidth * 1.12);
@@ -148,6 +150,10 @@ export function GalleryScreen({ navigation }: Props) {
       Alert.alert(drawing.name, formatDateTime(drawing.updatedAt), [
         { text: 'Cancel', style: 'cancel' },
         {
+          text: 'Watch Replay',
+          onPress: () => setReplayTarget(drawing),
+        },
+        {
           text: 'Rename',
           onPress: () => setRenameTarget(drawing),
         },
@@ -230,6 +236,21 @@ export function GalleryScreen({ navigation }: Props) {
           <View style={styles.strokeCountPill}>
             <Text style={styles.strokeCountText}>{item.strokes.length}</Text>
           </View>
+
+          {item.strokes.length > 0 ? (
+            <Pressable
+              style={styles.replayBadge}
+              onPress={() => {
+                selectionFeedback();
+                setReplayTarget(item);
+              }}
+              hitSlop={8}
+              accessibilityRole="button"
+              accessibilityLabel={`Watch replay of ${item.name}`}
+            >
+              <Feather name="play" size={12} color={colors.textPrimary} />
+            </Pressable>
+          ) : null}
         </View>
 
         <View style={styles.cardFooter}>
@@ -242,6 +263,18 @@ export function GalleryScreen({ navigation }: Props) {
             </Text>
           </View>
           <Pressable
+            onPress={() => {
+              selectionFeedback();
+              confirmDelete(item);
+            }}
+            hitSlop={8}
+            style={styles.deleteBtn}
+            accessibilityRole="button"
+            accessibilityLabel={`Delete ${item.name}`}
+          >
+            <Feather name="trash-2" size={15} color={colors.danger} />
+          </Pressable>
+          <Pressable
             onPress={() => handleOpenActions(item)}
             hitSlop={8}
             style={styles.moreBtn}
@@ -253,7 +286,7 @@ export function GalleryScreen({ navigation }: Props) {
         </View>
       </Pressable>
     ),
-    [itemWidth, thumbHeight, handleOpen, handleOpenActions, handleQuickToggleFavorite],
+    [itemWidth, thumbHeight, handleOpen, handleOpenActions, handleQuickToggleFavorite, confirmDelete],
   );
 
   const emptyMessage = useMemo(() => {
@@ -440,6 +473,18 @@ export function GalleryScreen({ navigation }: Props) {
         onCancel={() => setRenameTarget(null)}
         onSave={handleSaveRename}
       />
+
+      {/* ---- Video Replay Preview Modal ------------------------------- */}
+      <PreviewModal
+        visible={replayTarget !== null}
+        strokes={replayTarget?.strokes ?? []}
+        canvasWidth={replayTarget?.canvasWidth ?? 1}
+        canvasHeight={replayTarget?.canvasHeight ?? 1}
+        background={replayTarget?.background ?? colors.canvasLight}
+        title={replayTarget?.name}
+        initialReplay
+        onClose={() => setReplayTarget(null)}
+      />
     </View>
   );
 }
@@ -607,11 +652,24 @@ const styles = StyleSheet.create({
     fontSize: 10,
     fontWeight: '700',
   },
+  replayBadge: {
+    position: 'absolute',
+    bottom: spacing.sm,
+    right: spacing.sm,
+    width: 28,
+    height: 28,
+    borderRadius: radius.pill,
+    alignItems: 'center',
+    justifyContent: 'center',
+    backgroundColor: 'rgba(99, 102, 241, 0.88)',
+    borderWidth: 1,
+    borderColor: 'rgba(248, 250, 252, 0.35)',
+  },
   cardFooter: {
     marginTop: spacing.sm,
     flexDirection: 'row',
     alignItems: 'center',
-    gap: spacing.xs,
+    gap: 2,
   },
   cardMeta: {
     flex: 1,
@@ -625,6 +683,9 @@ const styles = StyleSheet.create({
     marginTop: 2,
     color: colors.textMuted,
     fontSize: fontSize.xs,
+  },
+  deleteBtn: {
+    padding: 4,
   },
   moreBtn: {
     padding: 4,

@@ -20,6 +20,7 @@ interface ToolbarProps {
   gridMode: GridMode;
   onCycleGrid: () => void;
   onPreview: () => void;
+  onReplay: () => void;
   onShare: () => void;
   hasContent: boolean;
 }
@@ -46,6 +47,7 @@ export function Toolbar({
   gridMode,
   onCycleGrid,
   onPreview,
+  onReplay,
   onShare,
   hasContent,
 }: ToolbarProps) {
@@ -108,6 +110,14 @@ export function Toolbar({
           accessibilityLabel="Preview drawing"
         />
         <IconButton
+          name="play"
+          onPress={onReplay}
+          disabled={!hasContent}
+          size={17}
+          style={styles.compactBtn}
+          accessibilityLabel="Watch drawing replay video"
+        />
+        <IconButton
           name="share-2"
           onPress={onShare}
           disabled={!hasContent}
@@ -133,18 +143,18 @@ const styles = StyleSheet.create({
     gap: 2,
   },
   compactBtn: {
-    width: 38,
+    width: 34,
     height: 36,
   },
   compactPill: {
     height: 36,
-    paddingHorizontal: spacing.sm + 2,
+    paddingHorizontal: spacing.sm,
   },
   divider: {
     width: 1,
     height: 22,
     borderRadius: radius.sm,
     backgroundColor: colors.border,
-    marginHorizontal: spacing.xs + 2,
+    marginHorizontal: spacing.xs,
   },
 });

@@ -120,6 +120,7 @@ export function DrawingScreen({ navigation, route }: Props) {
   // ---- Screen & persistence state ---------------------------------------
   const [canvasSize, setCanvasSize] = useState({ width: 0, height: 0 });
   const [previewVisible, setPreviewVisible] = useState(false);
+  const [previewReplay, setPreviewReplay] = useState(false);
   const [paperModalVisible, setPaperModalVisible] = useState(false);
   const [colorModalVisible, setColorModalVisible] = useState(false);
   const [renameModalVisible, setRenameModalVisible] = useState(false);
@@ -457,7 +458,15 @@ export function DrawingScreen({ navigation, route }: Props) {
   }, [busy, hasContent, persistDrawing, favorite]);
 
   const handleBack = useCallback(() => navigation.goBack(), [navigation]);
-  const handleOpenPreview = useCallback(() => setPreviewVisible(true), []);
+  const handleOpenPreview = useCallback(() => {
+    setPreviewReplay(false);
+    setPreviewVisible(true);
+  }, []);
+  const handleOpenReplay = useCallback(() => {
+    selectionFeedback();
+    setPreviewReplay(true);
+    setPreviewVisible(true);
+  }, []);
   const handleClosePreview = useCallback(() => setPreviewVisible(false), []);
 
   const palette = useMemo(() => colors.palette, []);
@@ -523,6 +532,7 @@ export function DrawingScreen({ navigation, route }: Props) {
           gridMode={gridMode}
           onCycleGrid={handleCycleGrid}
           onPreview={handleOpenPreview}
+          onReplay={handleOpenReplay}
           onShare={handleShare}
           hasContent={hasContent}
         />
@@ -636,6 +646,8 @@ export function DrawingScreen({ navigation, route }: Props) {
         canvasWidth={canvasSize.width}
         canvasHeight={canvasSize.height}
         background={canvasBackground}
+        title={drawingName}
+        initialReplay={previewReplay}
         onShare={handleShare}
         onClose={handleClosePreview}
       />

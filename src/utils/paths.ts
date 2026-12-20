@@ -249,3 +249,74 @@ export function mirrorPointList(
   }));
   return [flipX, flipY, flipBoth];
 }
+
+/**
+ * Produces a partially drawn version of `stroke` at `progress` (0..1) for
+ * chronological video replay, along with the current animated pen-tip point.
+ */
+export function buildPartialStroke(
+  stroke: Stroke,
+  progress: number,
+): { stroke: Stroke; tip: Point | null } {
+  const clamped = Math.max(0, Math.min(1, progress));
+  const pts = stroke.points;
+
+  if (clamped >= 1 || pts.length === 0) {
+    return { stroke, tip: pts[pts.length - 1] ?? null };
+  }
+
+  if (stroke.tool === 'pen' || stroke.tool === 'highlighter') {
+    if (pts.length === 1) {
+      return { stroke, tip: pts[0] };
+    }
+    const count = Math.max(2, Math.ceil(clamped * pts.length));
+    const slice = pts.slice(0, count);
+    return {
+      stroke: {
+        ...stroke,
+        path: buildSmoothPath(slice),
+        points: slice,
+      },
+      tip: slice[slice.length - 1],
+    };
+  }
+
+  if (stroke.tool === 'line' || stroke.tool === 'arrow') {
+    const start = pts[0];
+    const end = pts[1] ?? pts[0];
+    const currEnd: Point = {
+      x: start.x + (end.x - start.x) * clamped,
+      y: start.y + (end.y - start.y) * clamped,
+    };
+    const geom = buildShapeGeometry(stroke.tool, start, currEnd);
+    return {
+      stroke: { ...stroke, path: geom.path, points: geom.points },
+      tip: currEnd,
+    };
+  }
+
+  if (stroke.tool === 'rect' || stroke.tool === 'circle' || stroke.tool === 'triangle') {
+    let minX = pts[0].x;
+    let maxX = pts[0].x;
+    let minY = pts[0].y;
+    let maxY = pts[0].y;
+    for (const p of pts) {
+      if (p.x < minX) minX = p.x;
+      if (p.x > maxX) maxX = p.x;
+      if (p.y < minY) minY = p.y;
+      if (p.y > maxY) maxY = p.y;
+    }
+    const start: Point = { x: minX, y: minY };
+    const currEnd: Point = {
+      x: minX + (maxX - minX) * clamped,
+      y: minY + (maxY - minY) * clamped,
+    };
+    const geom = buildShapeGeometry(stroke.tool, start, currEnd);
+    return {
+      stroke: { ...stroke, path: geom.path, points: geom.points },
+      tip: currEnd,
+    };
+  }
+
+  return { stroke, tip: pts[pts.length - 1] ?? null };
+}
