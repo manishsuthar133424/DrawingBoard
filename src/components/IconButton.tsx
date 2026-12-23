@@ -19,6 +19,7 @@ import { colors, fontSize, radius, spacing } from '../theme';
 type FeatherName = React.ComponentProps<typeof Feather>['name'];
 type MaterialName = React.ComponentProps<typeof MaterialCommunityIcons>['name'];
 
+
 /**
  * Either a plain Feather icon name …
  *   name="eye"
