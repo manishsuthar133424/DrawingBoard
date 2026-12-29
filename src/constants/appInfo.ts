@@ -4,7 +4,7 @@ import type { TeamMember } from '../types';
  * Static application metadata displayed on the About screen.
  */
 export const APP_INFO = {
-  name: 'Drawing Board',
+  name: 'SketchFlow',
   version: '1.0.0',
   tagline: 'Sketch freely with smooth strokes, dark & light canvas, and local gallery saving.',
 } as const;

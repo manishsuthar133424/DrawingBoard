@@ -321,7 +321,7 @@ export function GalleryScreen({ navigation }: Props) {
               source={require('../../assets/logo.png')}
               style={styles.logoImage}
               resizeMode="cover"
-              accessibilityLabel="Drawing Board logo"
+              accessibilityLabel="SketchFlow logo"
             />
           </View>
         </View>

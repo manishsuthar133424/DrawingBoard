@@ -542,7 +542,7 @@ export function DrawingScreen({ navigation, route }: Props) {
       <ViewShot
         ref={canvasRef}
         style={[styles.canvasCard, { backgroundColor: canvasBackground }]}
-        options={{ format: 'png', quality: 1, result: 'tmpfile', fileName: 'drawing-board' }}
+        options={{ format: 'png', quality: 1, result: 'tmpfile', fileName: 'sketchflow' }}
       >
         <Canvas
           strokes={strokes}

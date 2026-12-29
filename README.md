@@ -1,4 +1,4 @@
-# 🎨 Drawing Board
+# 🎨 SketchFlow
 
 A polished, dark-themed **freehand drawing app** for Android, built with **React Native + Expo (TypeScript)**.
 
@@ -396,7 +396,7 @@ npx eas-cli@latest build --profile development --platform android
 
 **Cause:** the media-library permission was denied (Android 10 and older only).
 
-**Fix:** open **Settings → Apps → Drawing Board → Permissions → Photos/Storage** and allow it,
+**Fix:** open **Settings → Apps → SketchFlow → Permissions → Photos/Storage** and allow it,
 then try again. The `expo-media-library` config plugin in `app.json` already declares the required
 Android permissions — remember that a change to `app.json` only takes effect after a rebuild.
 
