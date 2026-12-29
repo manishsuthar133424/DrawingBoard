@@ -75,12 +75,12 @@ export function AboutScreen({ navigation }: Props) {
         </View>
 
         {/* ---- Footer info card --------------------------------------- */}
-        <View style={styles.footerCard}>
+        {/* <View style={styles.footerCard}>
           <Feather name="layers" size={16} color={colors.accentLight} />
           <Text style={styles.footerText}>
             Built with React Native &amp; Expo for smooth mobile sketching.
           </Text>
-        </View>
+        </View> */}
       </ScrollView>
     </View>
   );
